@@ -30,8 +30,12 @@ export default function QrScanner({ onScan, disabled = false, continuous = false
         { facingMode: 'environment' },
         {
           fps: 10,
-          qrbox: { width: 250, height: 250 },
-          aspectRatio: 1.0,
+          qrbox: (viewfinderWidth, viewfinderHeight) => {
+            const minEdge = Math.min(viewfinderWidth, viewfinderHeight)
+            const boxSize = Math.floor(Math.min(Math.max(minEdge * 0.72, 220), 280))
+            return { width: boxSize, height: boxSize }
+          },
+          aspectRatio: 0.78,
         },
         async (decodedText) => {
           const now = Date.now()
@@ -99,8 +103,7 @@ export default function QrScanner({ onScan, disabled = false, continuous = false
       )}
       <div
         ref={containerRef}
-        className="rounded-2xl overflow-hidden"
-        style={{ minHeight: '280px' }}
+        className="scanner-reader rounded-2xl overflow-hidden bg-gray-900"
       />
       {!started && !loading && !error && (
         <div className="flex flex-col items-center justify-center bg-gray-100 rounded-2xl p-8 text-center min-h-48">
