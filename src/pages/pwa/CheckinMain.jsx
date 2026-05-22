@@ -1,6 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { QrCode, Search, Edit3, Wifi, WifiOff, BarChart2, CheckCircle, XCircle, AlertCircle } from 'lucide-react'
+import {
+  QrCode, Search, Edit3, Wifi, WifiOff, BarChart2, CheckCircle,
+  XCircle, AlertCircle, Crown, RefreshCw, Home, Zap
+} from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { verifyQRToken } from '../../lib/qrcode'
 import { addPendingCheckin, getCachedRegistrantByToken, getCachedRegistrantBySerial, getPendingCount, cacheRegistrants } from '../../lib/indexeddb'
@@ -8,6 +11,7 @@ import { usePwaSession } from '../../hooks/usePwaSession'
 import toast from 'react-hot-toast'
 import QrScanner from './QrScanner'
 
+const MODE_HOME = 'home'
 const MODE_QR = 'qr'
 const MODE_FAST = 'fast'
 const MODE_MANUAL = 'manual'
@@ -15,12 +19,13 @@ const MODE_MANUAL = 'manual'
 export default function CheckinMain() {
   const { session } = usePwaSession()
   const navigate = useNavigate()
-  const [mode, setMode] = useState(MODE_QR)
+  const [mode, setMode] = useState(MODE_HOME)
   const [manualSerial, setManualSerial] = useState('')
   const [isOnline, setIsOnline] = useState(navigator.onLine)
   const [pendingCount, setPendingCount] = useState(0)
+  const [liveStats, setLiveStats] = useState({ total: 0, checkins: 0, vipNotYet: 0 })
   const [processing, setProcessing] = useState(false)
-  const [scanResult, setScanResult] = useState(null) // 覆蓋在掃描畫面上的結果
+  const [scanResult, setScanResult] = useState(null)
   const [nameSearch, setNameSearch] = useState('')
   const [nameResults, setNameResults] = useState([])
   const [nameSearching, setNameSearching] = useState(false)
@@ -33,6 +38,7 @@ export default function CheckinMain() {
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
     updatePendingCount()
+    fetchLiveStats()
     if (isOnline) preloadRegistrants()
     return () => {
       window.removeEventListener('online', onOnline)
@@ -56,7 +62,28 @@ export default function CheckinMain() {
     } catch {}
   }
 
-  // 顯示結果 overlay，2 秒後自動消失並繼續掃描
+  async function fetchLiveStats() {
+    try {
+      const [totalRes, checkinRes, vipRes] = await Promise.all([
+        supabase.from('registrants').select('id', { count: 'exact', head: true }).eq('event_id', session.eventId),
+        supabase.from('checkins').select('id', { count: 'exact', head: true })
+          .eq('session_id', session.sessionId)
+          .eq('is_cancelled', false),
+        supabase
+          .from('registrants')
+          .select('id, checkins(id, is_cancelled)')
+          .eq('event_id', session.eventId)
+          .eq('is_vip', true),
+      ])
+      const vipNotYet = (vipRes.data || []).filter(v => !v.checkins?.some(c => !c.is_cancelled)).length
+      setLiveStats({
+        total: totalRes.count || 0,
+        checkins: checkinRes.count || 0,
+        vipNotYet,
+      })
+    } catch {}
+  }
+
   function showResult(result) {
     setScanResult(result)
     if (resultTimerRef.current) clearTimeout(resultTimerRef.current)
@@ -95,6 +122,7 @@ export default function CheckinMain() {
       }
 
       showResult({ success: true, name, offline: !isOnline })
+      fetchLiveStats()
     } catch (err) {
       toast.error('報到失敗：' + (err.message || '請重試'))
       setProcessing(false)
@@ -203,18 +231,44 @@ export default function CheckinMain() {
     if (synced > 0) {
       toast.success(`已同步 ${synced} 筆離線報到記錄`)
       updatePendingCount()
+      fetchLiveStats()
     }
   }
 
   const tabs = [
-    { id: MODE_QR, icon: QrCode, label: '掃描模式' },
-    { id: MODE_FAST, icon: Search, label: '快速模式' },
-    { id: MODE_MANUAL, icon: Edit3, label: '手動輸入' },
+    { id: MODE_HOME, icon: Home, label: '現場首頁' },
+    { id: MODE_QR, icon: QrCode, label: '一般報到' },
+    { id: MODE_FAST, icon: Zap, label: '快速報到' },
+    { id: MODE_MANUAL, icon: Edit3, label: '手動報到' },
   ]
+  const checkinRate = liveStats.total > 0 ? Math.round(liveStats.checkins / liveStats.total * 100) : 0
+  const notYet = Math.max(liveStats.total - liveStats.checkins, 0)
+
+  function ProgressStrip() {
+    return (
+      <div className="mt-4 rounded-2xl bg-white border border-gray-200 overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-3">
+          <div>
+            <p className="text-xs text-gray-500">現場進度</p>
+            <p className="text-3xl font-bold text-primary-700">
+              {liveStats.checkins}
+              <span className="text-gray-400 text-2xl"> / {liveStats.total}</span>
+            </p>
+          </div>
+          <div className="text-right">
+            <p className="text-2xl font-bold text-gray-900">{checkinRate}%</p>
+            <p className="text-xs text-gray-500">未到 {notYet} 人</p>
+          </div>
+        </div>
+        <div className="h-2 bg-gray-100">
+          <div className="h-full bg-primary-600 transition-all" style={{ width: `${checkinRate}%` }} />
+        </div>
+      </div>
+    )
+  }
 
   return (
     <div className="flex flex-col min-h-[calc(100vh-56px)]">
-      {/* 狀態列 */}
       <div className={`flex items-center justify-between px-4 py-2 text-xs ${
         isOnline ? 'bg-green-50 text-green-700' : 'bg-orange-50 text-orange-700'
       }`}>
@@ -227,18 +281,17 @@ export default function CheckinMain() {
           {pendingCount > 0 && isOnline && (
             <button onClick={syncPending} className="underline">立即同步</button>
           )}
-          <button onClick={() => navigate('/app/checkin/stats')} className="flex items-center gap-1">
-            <BarChart2 size={13}/> 統計
+          <button onClick={fetchLiveStats} className="flex items-center gap-1">
+            <RefreshCw size={13}/> 更新
           </button>
         </div>
       </div>
 
-      {/* 模式切換 Tab */}
-      <div className="flex border-b border-gray-200 bg-white">
+      <div className="grid grid-cols-4 border-b border-gray-200 bg-white">
         {tabs.map(tab => (
           <button
             key={tab.id}
-            className={`flex-1 flex flex-col items-center py-3 text-xs font-medium transition-colors border-b-2 ${
+            className={`flex flex-col items-center py-3 text-[11px] font-medium transition-colors border-b-2 ${
               mode === tab.id
                 ? 'border-primary-600 text-primary-700'
                 : 'border-transparent text-gray-500 hover:text-gray-700'
@@ -251,57 +304,88 @@ export default function CheckinMain() {
         ))}
       </div>
 
-      {/* 各模式內容 */}
       <div className="flex-1 p-4 relative">
-
-        {/* 掃描結果 overlay（全模式共用） */}
         {scanResult && (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/40 rounded-xl"
             onClick={() => { setScanResult(null); setProcessing(false); if (resultTimerRef.current) clearTimeout(resultTimerRef.current) }}>
-            <div className={`rounded-2xl px-10 py-8 text-center shadow-2xl mx-6 w-full max-w-xs ${
+            <div className={`rounded-2xl px-8 py-8 text-center shadow-2xl mx-6 w-full max-w-xs ${
               scanResult.success ? 'bg-green-50' : scanResult.duplicate ? 'bg-amber-50' : 'bg-red-50'
             }`}>
               {scanResult.success
-                ? <CheckCircle size={56} className="mx-auto mb-3 text-green-500"/>
+                ? <CheckCircle size={64} className="mx-auto mb-3 text-green-500"/>
                 : scanResult.duplicate
-                  ? <AlertCircle size={56} className="mx-auto mb-3 text-amber-500"/>
-                  : <XCircle size={56} className="mx-auto mb-3 text-red-500"/>
+                  ? <AlertCircle size={64} className="mx-auto mb-3 text-amber-500"/>
+                  : <XCircle size={64} className="mx-auto mb-3 text-red-500"/>
               }
-              <p className="text-2xl font-bold text-gray-900 mb-1">{scanResult.name}</p>
-              <p className={`text-base font-medium ${
+              <p className="text-3xl font-bold text-gray-900 mb-1">{scanResult.name}</p>
+              <p className={`text-lg font-bold ${
                 scanResult.success ? 'text-green-600' : scanResult.duplicate ? 'text-amber-600' : 'text-red-600'
               }`}>
                 {scanResult.success
-                  ? `✓ 報到成功${scanResult.offline ? '（離線）' : ''}`
-                  : scanResult.duplicate ? '⚠ 已重複報到' : '✗ 報到失敗'}
+                  ? `報到成功${scanResult.offline ? '（離線）' : ''}`
+                  : scanResult.duplicate ? '已重複報到' : '報到失敗'}
               </p>
               <p className="text-xs text-gray-400 mt-3">點任意處繼續掃描</p>
             </div>
           </div>
         )}
 
-        {/* QR 掃描模式 */}
+        {mode === MODE_HOME && (
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-primary-600 text-white p-5">
+              <p className="text-sm text-primary-100">目前選擇的場次</p>
+              <h2 className="text-2xl font-bold mt-1">{session.sessionName}</h2>
+              <p className="text-sm text-primary-100 mt-1">{session.operatorName || '工作人員'} 協助報到</p>
+            </div>
+
+            <ProgressStrip />
+
+            <div className="grid grid-cols-2 gap-3">
+              <button onClick={() => setMode(MODE_QR)} className="rounded-2xl bg-white border border-gray-200 p-5 text-center active:bg-gray-50">
+                <QrCode size={34} className="mx-auto text-primary-600 mb-2" />
+                <p className="font-bold text-gray-900">一般報到</p>
+              </button>
+              <button onClick={() => setMode(MODE_FAST)} className="rounded-2xl bg-primary-600 border border-primary-600 p-5 text-center text-white active:bg-primary-700">
+                <Zap size={34} className="mx-auto mb-2" />
+                <p className="font-bold">快速報到</p>
+              </button>
+              <button onClick={() => setMode(MODE_MANUAL)} className="rounded-2xl bg-white border border-gray-200 p-5 text-center active:bg-gray-50">
+                <Search size={34} className="mx-auto text-gray-700 mb-2" />
+                <p className="font-bold text-gray-900">姓名 / 編號</p>
+              </button>
+              <button onClick={() => navigate('/app/checkin/vip')} className="rounded-2xl bg-amber-50 border border-amber-200 p-5 text-center active:bg-amber-100">
+                <Crown size={34} className="mx-auto text-amber-500 mb-2" />
+                <p className="font-bold text-amber-800">VIP 接待</p>
+                {liveStats.vipNotYet > 0 && <p className="text-xs text-amber-600 mt-1">未到 {liveStats.vipNotYet} 位</p>}
+              </button>
+            </div>
+
+            <button onClick={() => navigate('/app/checkin/stats')} className="btn-secondary w-full py-4 text-base">
+              <BarChart2 size={18} /> 查看報到統計
+            </button>
+          </div>
+        )}
+
         {mode === MODE_QR && (
           <div>
             <p className="text-center text-sm text-gray-500 mb-4">請將 QR Code 對準鏡頭框</p>
             <QrScanner onScan={handleQRScan} disabled={processing} continuous={true} />
+            <ProgressStrip />
           </div>
         )}
 
-        {/* 快速模式 */}
         {mode === MODE_FAST && (
           <div>
             <div className="bg-blue-50 rounded-xl p-3 mb-4 text-sm text-blue-700">
-              快速模式：掃描後直接顯示結果，不切換頁面，適合大量報到。
+              快速報到：掃描後直接顯示結果，不切換頁面，適合大量報到。
             </div>
             <QrScanner onScan={handleQRScan} disabled={processing} continuous={true} />
+            <ProgressStrip />
           </div>
         )}
 
-        {/* 手動輸入模式 */}
         {mode === MODE_MANUAL && (
           <div className="max-w-sm mx-auto">
-            {/* 姓名搜尋 */}
             <div className="mb-5">
               <p className="text-center text-sm text-gray-500 mb-3">搜尋姓名快速報到</p>
               <div className="relative">
@@ -314,7 +398,7 @@ export default function CheckinMain() {
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
                   {nameSearching
                     ? <span className="w-4 h-4 border-2 border-gray-400 border-t-transparent rounded-full animate-spin inline-block"/>
-                    : <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
+                    : <Search size={15} />
                   }
                 </span>
               </div>
@@ -376,7 +460,7 @@ export default function CheckinMain() {
                   key={key}
                   className={`py-4 rounded-xl text-lg font-medium transition-colors ${
                     key === '報到'
-                      ? 'bg-primary-600 text-white col-span-1'
+                      ? 'bg-primary-600 text-white'
                       : key === '清除'
                       ? 'bg-red-100 text-red-600'
                       : 'bg-white border border-gray-200 text-gray-900 hover:bg-gray-50'
@@ -397,6 +481,7 @@ export default function CheckinMain() {
                 </button>
               ))}
             </div>
+            <ProgressStrip />
           </div>
         )}
       </div>
