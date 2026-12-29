@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useOutletContext } from 'react-router-dom'
 import {
   QrCode, Search, Edit3, Wifi, WifiOff, BarChart2, CheckCircle,
-  XCircle, AlertCircle, Crown, RefreshCw, Home, Zap
+  XCircle, AlertCircle, ArrowLeftRight, Crown, RefreshCw, Home, Zap
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { verifyQRToken } from '../../lib/qrcode'
@@ -21,6 +21,7 @@ const MODE_MANUAL = 'manual'
 export default function CheckinMain() {
   const { session } = usePwaSession()
   const navigate = useNavigate()
+  const { openSwitcher } = useOutletContext()
   const [mode, setMode] = useState(MODE_HOME)
   const [manualSerial, setManualSerial] = useState('')
   const [isOnline, setIsOnline] = useState(navigator.onLine)
@@ -374,6 +375,12 @@ export default function CheckinMain() {
               <p className="text-sm text-primary-100">目前選擇的場次</p>
               <h2 className="text-2xl font-bold mt-1">{session.sessionName}</h2>
               <p className="text-sm text-primary-100 mt-1">{session.operatorName || '工作人員'} 協助報到</p>
+              <button
+                onClick={openSwitcher}
+                className="mt-4 w-full flex items-center justify-center gap-2 rounded-xl bg-white py-3 text-base font-bold text-primary-700 active:bg-primary-50"
+              >
+                <ArrowLeftRight size={18} /> 切換場次
+              </button>
             </div>
 
             <ProgressStrip />

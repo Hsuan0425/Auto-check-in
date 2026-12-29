@@ -50,7 +50,7 @@ function PwaContent() {
 
       {/* 頁面內容 */}
       <div className="flex-1 overflow-y-auto pb-16" key={session.sessionId}>
-        <Outlet />
+        <Outlet context={{ openSwitcher: () => setSwitching(true) }} />
       </div>
       {switching && <SessionSwitcher onClose={() => setSwitching(false)} />}
 
