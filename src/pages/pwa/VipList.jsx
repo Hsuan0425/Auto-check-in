@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Crown, RefreshCw, Phone } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { usePwaSession } from '../../hooks/usePwaSession'
+import { rosterFilter } from '../../lib/roster'
 
 export default function VipList() {
   const { session } = usePwaSession()
@@ -17,13 +18,18 @@ export default function VipList() {
       .from('registrants')
       .select(`
         id, serial_no, name, phone, is_vip,
-        checkins(id, checked_at, is_cancelled)
+        checkins(id, session_id, checked_at, is_cancelled)
       `)
       .eq('event_id', session.eventId)
+      .or(rosterFilter(session.sessionId))
       .eq('is_vip', true)
       .order('serial_no')
     if (!error) {
-      setVips(data || [])
+      // 只看本場次的報到記錄，其他天的不算
+      setVips((data || []).map(v => ({
+        ...v,
+        checkins: (v.checkins || []).filter(c => c.session_id === session.sessionId),
+      })))
       setLastUpdated(new Date())
     }
     setLoading(false)

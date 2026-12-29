@@ -138,11 +138,11 @@ export async function getPendingCheckins() {
   const database = await openDB()
   const tx = database.transaction(STORE_PENDING, 'readonly')
   const store = tx.objectStore(STORE_PENDING)
-  const index = store.index('synced')
 
+  // IndexedDB 的索引不支援布林值，不能用 synced 索引查，改為全部取出再篩選
   return new Promise((resolve, reject) => {
-    const req = index.getAll(false)
-    req.onsuccess = () => resolve(req.result)
+    const req = store.getAll()
+    req.onsuccess = () => resolve(req.result.filter(r => !r.synced))
     req.onerror = reject
   })
 }

@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import { Users, CheckSquare, TrendingUp, RefreshCw, Search, X, CheckCircle, Clock, UserX } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { usePwaSession } from '../../hooks/usePwaSession'
+import { rosterFilter } from '../../lib/roster'
 
 export default function PwaStats() {
   const { session } = usePwaSession()
@@ -24,7 +25,7 @@ export default function PwaStats() {
   async function fetchStats() {
     try {
       const [totalRes, checkinRes, recentRes] = await Promise.all([
-        supabase.from('registrants').select('id', { count: 'exact', head: true }).eq('event_id', session.eventId),
+        supabase.from('registrants').select('id', { count: 'exact', head: true }).eq('event_id', session.eventId).or(rosterFilter(session.sessionId)),
         supabase.from('checkins').select('id', { count: 'exact', head: true })
           .eq('session_id', session.sessionId).eq('is_cancelled', false),
         supabase.from('checkins')
@@ -60,6 +61,7 @@ export default function PwaStats() {
         .from('registrants')
         .select('id, name, serial_no, phone')
         .eq('event_id', session.eventId)
+        .or(rosterFilter(session.sessionId))
         .or(`name.ilike.%${keyword}%,serial_no.eq.${keyword}`)
         .limit(5)
 

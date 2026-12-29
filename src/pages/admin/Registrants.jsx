@@ -8,6 +8,7 @@ import {
 import { supabase } from '../../lib/supabase'
 import { generateQRToken, generateQRCodeDataURL } from '../../lib/qrcode'
 import { parseRegistrantsFromExcel, exportRegistrantsToExcel, downloadImportTemplate } from '../../lib/excel'
+import { SHARED, onlyRoster } from '../../lib/roster'
 import toast from 'react-hot-toast'
 import JSZip from 'jszip'
 
@@ -82,7 +83,7 @@ function RegistrantForm({ form, setForm, customValues, setCustomValues, eventFie
   )
 }
 
-function AddRegistrantModal({ eventId, eventFields, onClose, onSave }) {
+function AddRegistrantModal({ eventId, rosterId, rosterName, eventFields, onClose, onSave }) {
   const [form, setForm] = useState({ name: '', phone: '', email: '', notes: '' })
   const [customValues, setCustomValues] = useState({})
   const [loading, setLoading] = useState(false)
@@ -92,12 +93,16 @@ function AddRegistrantModal({ eventId, eventFields, onClose, onSave }) {
     if (!form.name.trim()) { toast.error('請輸入姓名'); return }
     setLoading(true)
     try {
-      const { count } = await supabase.from('registrants').select('id', { count: 'exact', head: true }).eq('event_id', eventId)
-      const serial_no = String((count || 0) + 1).padStart(4, '0')
+      // 取這份名單的最大編號 +1（用人數計算的話，刪除過人就會撞號）
+      const { data: last, error: lastError } = await onlyRoster(
+        supabase.from('registrants').select('serial_no').eq('event_id', eventId), rosterId
+      ).order('serial_no', { ascending: false }).limit(1)
+      if (lastError) throw lastError
+      const serial_no = String((parseInt(last?.[0]?.serial_no, 10) || 0) + 1).padStart(4, '0')
       const tempId = crypto.randomUUID()
       const qr_token = await generateQRToken(tempId)
       const { data, error } = await supabase.from('registrants').insert([{
-        event_id: eventId, serial_no, qr_token,
+        event_id: eventId, session_id: rosterId === SHARED ? null : rosterId, serial_no, qr_token,
         name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim(), notes: form.notes.trim(),
       }]).select().single()
       if (error) throw error
@@ -115,7 +120,10 @@ function AddRegistrantModal({ eventId, eventFields, onClose, onSave }) {
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-box" onClick={e => e.stopPropagation()}>
         <div className="flex items-center justify-between px-6 pt-6 pb-4 border-b border-gray-100">
-          <h2 className="text-lg font-semibold">手動新增報名者</h2>
+          <div>
+            <h2 className="text-lg font-semibold">手動新增報名者</h2>
+            <p className="text-xs text-gray-400 mt-0.5">加入名單：{rosterName}</p>
+          </div>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-400"><X size={18} /></button>
         </div>
         <RegistrantForm form={form} setForm={setForm} customValues={customValues} setCustomValues={setCustomValues}
@@ -188,6 +196,8 @@ export default function Registrants() {
   const { eventId } = useParams()
   const navigate = useNavigate()
   const [event, setEvent] = useState(null)
+  const [sessions, setSessions] = useState([])
+  const [rosterId, setRosterId] = useState(null) // 場次 id 或 SHARED，null = 載入中
   const [registrants, setRegistrants] = useState([])
   const [eventFields, setEventFields] = useState([])
   const [loading, setLoading] = useState(true)
@@ -203,20 +213,54 @@ export default function Registrants() {
   const [filterUndownloaded, setFilterUndownloaded] = useState(false)
   const fileInputRef = useRef()
 
-  useEffect(() => { fetchData() }, [eventId])
+  const fetchSeq = useRef(0)
+
+  useEffect(() => { loadRosters() }, [eventId])
+  useEffect(() => { if (rosterId) { setSelectedIds(new Set()); fetchData() } }, [rosterId])
+
+  async function loadRosters() {
+    const [sessionsRes, sharedRes] = await Promise.all([
+      supabase.from('sessions').select('id, name').eq('event_id', eventId).order('created_at'),
+      supabase.from('registrants').select('id', { count: 'exact', head: true }).eq('event_id', eventId).is('session_id', null),
+    ])
+    const list = sessionsRes.data || []
+    setSessions(list)
+    // 有共用名單就先顯示共用名單，否則顯示第一個場次
+    setRosterId(sharedRes.count > 0 || list.length === 0 ? SHARED : list[0].id)
+  }
+
+  async function handleMoveShared(targetId) {
+    const target = sessions.find(s => s.id === targetId)
+    if (!target) return
+    if (!confirm(`把共用名單的 ${registrants.length} 人全部改為「${target.name}」專屬？\n之後其他場次就無法用這些 QR Code 報到。QR Code 與報到記錄不變。`)) return
+    const { error } = await supabase.from('registrants').update({ session_id: targetId })
+      .eq('event_id', eventId).is('session_id', null)
+    if (error) {
+      toast.error(error.code === '23505' ? `「${target.name}」已有相同編號的人，無法合併` : '移動失敗：' + error.message, { duration: 6000 })
+      return
+    }
+    toast.success(`已改為「${target.name}」專屬名單`)
+    setRosterId(targetId)
+  }
 
   async function fetchData() {
+    const seq = ++fetchSeq.current
     setLoading(true)
     const [eventRes, regRes, fieldsRes] = await Promise.all([
       supabase.from('events').select('name').eq('id', eventId).single(),
-      supabase.from('registrants').select('id, serial_no, name, phone, email, notes, qr_token, is_vip, created_at, checkins(count)').eq('event_id', eventId).order('serial_no'),
+      onlyRoster(supabase.from('registrants').select('id, serial_no, name, phone, email, notes, qr_token, is_vip, created_at, checkins(count)').eq('event_id', eventId), rosterId).order('serial_no'),
       supabase.from('event_fields').select('*').eq('event_id', eventId).order('sort_order'),
     ])
+    if (seq !== fetchSeq.current) return // 已切到別份名單，丟棄舊結果
+    if (regRes.error) toast.error('名單載入失敗：' + regRes.error.message)
     if (eventRes.data) setEvent(eventRes.data)
     setRegistrants(regRes.data || [])
     setEventFields(fieldsRes.data || [])
     setLoading(false)
   }
+
+  const rosterName = rosterId === SHARED ? '所有場次共用' : sessions.find(s => s.id === rosterId)?.name || ''
+  const exportName = (event?.name || '活動') + (rosterId === SHARED ? '' : '_' + rosterName)
 
   function saveDownloadedIds(newSet) {
     setDownloadedIds(new Set(newSet))
@@ -258,6 +302,12 @@ export default function Registrants() {
         toast.error('找不到姓名欄位，請確認 Excel 欄位名稱。目前欄位：' + allKeys.slice(0, 5).join('、'), { duration: 8000 })
         return
       }
+      const { data: existing, error: existingError } = await onlyRoster(
+        supabase.from('registrants').select('id, serial_no, qr_token').eq('event_id', eventId), rosterId)
+      if (existingError) throw existingError
+      if (existing.length > 0 && !confirm(
+        `「${rosterName}」已有 ${existing.length} 人，這次匯入 ${rows.length} 列。\n\n系統會依 Excel 的列順序覆蓋：第 1 列蓋掉 0001 號，以此類推。如果 QR Code 已寄出，順序不同會讓 QR Code 對到別人。\n\n確定匯入？`
+      )) return
       // 非標準欄位（且不在 STANDARD_COLS 中）建立為自訂欄位
       const customColNames = allKeys.filter(k => !(k in STANDARD_COLS))
       let currentFields = [...eventFields]
@@ -269,7 +319,6 @@ export default function Registrants() {
           if (newField) currentFields.push(newField)
         }
       }
-      const { data: existing } = await supabase.from('registrants').select('id, serial_no, qr_token').eq('event_id', eventId)
       const existingMap = {}
       ;(existing || []).forEach(r => { existingMap[r.serial_no] = r })
       let updated = 0, inserted = 0, failed = 0
@@ -292,7 +341,7 @@ export default function Registrants() {
           const tempId = crypto.randomUUID()
           const qr_token = await generateQRToken(tempId)
           const { data: newR, error } = await supabase.from('registrants').insert([{
-            event_id: eventId, serial_no, qr_token, name, phone, email, notes,
+            event_id: eventId, session_id: rosterId === SHARED ? null : rosterId, serial_no, qr_token, name, phone, email, notes,
           }]).select('id').single()
           if (!error && newR) { registrantId = newR.id; inserted++ }
           else { failed++; console.error('insert error row', i, error) }
@@ -334,7 +383,7 @@ export default function Registrants() {
       const blob = await zip.generateAsync({ type: 'blob' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
-      a.href = url; a.download = (event?.name || '活動') + '_QRCode.zip'; a.click()
+      a.href = url; a.download = (exportName + '_QRCode.zip').replace(/[\/\\:*?"<>|]/g, '_'); a.click()
       URL.revokeObjectURL(url)
       const newSet = new Set(downloadedIds); targets.forEach(r => newSet.add(r.id)); saveDownloadedIds(newSet)
       toast.success('已下載 ' + targets.length + ' 個 QR Code', { id: toastId })
@@ -371,6 +420,7 @@ export default function Registrants() {
   }
 
   const filtered = getFilteredList()
+  const downloadedCount = registrants.filter(r => downloadedIds.has(r.id)).length
   const allSelected = filtered.length > 0 && filtered.every(r => selectedIds.has(r.id))
   const selectedInFiltered = filtered.filter(r => selectedIds.has(r.id)).length
 
@@ -380,18 +430,40 @@ export default function Registrants() {
         <button onClick={() => navigate(-1)} className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500"><ChevronLeft size={18} /></button>
         <div className="flex-1 min-w-0">
           <h1 className="text-xl font-bold text-gray-900">報名者管理</h1>
-          <p className="text-sm text-gray-500">共 {registrants.length} 位報名者{downloadedIds.size > 0 && '・已下載 QR ' + downloadedIds.size + ' 人'}</p>
+          <p className="text-sm text-gray-500">共 {registrants.length} 位報名者{downloadedCount > 0 && '・已下載 QR ' + downloadedCount + ' 人'}</p>
         </div>
       </div>
 
+      <div className="card p-4 flex flex-wrap items-end gap-4">
+        <div>
+          <label htmlFor="roster" className="block text-sm font-medium text-gray-700 mb-1">目前名單</label>
+          <select id="roster" className="input w-64" value={rosterId || ''} disabled={importing || !rosterId}
+            onChange={e => setRosterId(e.target.value)}>
+            {sessions.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+            <option value={SHARED}>所有場次共用</option>
+          </select>
+        </div>
+        <p className="text-sm text-gray-500 flex-1 min-w-[16rem]">
+          {rosterId === SHARED
+            ? '這份名單在每個場次都能報到。各天名單不同時，請改選場次再匯入。'
+            : `匯入、新增、下載 QR 都只影響「${rosterName}」，其他場次不會變動。`}
+        </p>
+        {rosterId === SHARED && registrants.length > 0 && sessions.length > 0 && !loading && (
+          <select className="input w-56" value="" onChange={e => handleMoveShared(e.target.value)} aria-label="將共用名單改為場次專屬">
+            <option value="">全部改為某場次專屬…</option>
+            {sessions.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+        )}
+      </div>
+
       <div className="flex flex-wrap gap-2">
-        <button className="btn-primary" onClick={() => setShowAdd(true)}><Plus size={15} /> 手動新增</button>
-        <button className="btn-secondary" onClick={() => fileInputRef.current?.click()} disabled={importing}>
+        <button className="btn-primary" disabled={!rosterId} onClick={() => setShowAdd(true)}><Plus size={15} /> 手動新增</button>
+        <button className="btn-secondary" onClick={() => fileInputRef.current?.click()} disabled={importing || !rosterId || loading}>
           <Upload size={15} /> {importing ? '匯入中...' : 'Excel 匯入（覆蓋）'}
         </button>
         <input ref={fileInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImport} />
         <button className="btn-secondary" onClick={downloadImportTemplate}><FileDown size={15} /> 下載範本</button>
-        <button className="btn-secondary" onClick={() => exportRegistrantsToExcel(registrants, event?.name, eventFields)} disabled={registrants.length === 0}>
+        <button className="btn-secondary" onClick={() => exportRegistrantsToExcel(registrants, exportName.replace(/[\/\\:*?"<>|]/g, '_'), eventFields)} disabled={registrants.length === 0}>
           <Download size={15} /> 匯出 Excel
         </button>
         {selectedIds.size > 0 ? (
@@ -406,7 +478,7 @@ export default function Registrants() {
       </div>
 
       <div className="bg-blue-50 border border-blue-100 rounded-lg px-4 py-2.5 text-xs text-blue-700">
-        💡 <strong>Excel 匯入為覆蓋模式</strong>：依序號位置更新資料，QR Code 不會變動；序號不存在則自動新增。
+        <strong>Excel 匯入為覆蓋模式</strong>：依 Excel 列順序更新資料，QR Code 不會變動；序號不存在則自動新增。
       </div>
 
       <div className="flex gap-2">
@@ -495,7 +567,7 @@ export default function Registrants() {
         </div>
       )}
 
-      {showAdd && <AddRegistrantModal eventId={eventId} eventFields={eventFields} onClose={() => setShowAdd(false)} onSave={() => { setShowAdd(false); fetchData() }} />}
+      {showAdd && <AddRegistrantModal eventId={eventId} rosterId={rosterId} rosterName={rosterName} eventFields={eventFields} onClose={() => setShowAdd(false)} onSave={() => { setShowAdd(false); fetchData() }} />}
       {editTarget && <EditRegistrantModal registrant={editTarget} eventFields={eventFields} onClose={() => setEditTarget(null)} onSave={() => { setEditTarget(null); fetchData() }} />}
     </div>
   )

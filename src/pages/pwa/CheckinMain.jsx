@@ -8,6 +8,7 @@ import { supabase } from '../../lib/supabase'
 import { verifyQRToken } from '../../lib/qrcode'
 import { addPendingCheckin, getCachedRegistrantByToken, getCachedRegistrantBySerial, getPendingCount, cacheRegistrants } from '../../lib/indexeddb'
 import { usePwaSession } from '../../hooks/usePwaSession'
+import { rosterFilter, isInRoster } from '../../lib/roster'
 import toast from 'react-hot-toast'
 import QrScanner from './QrScanner'
 
@@ -58,6 +59,7 @@ export default function CheckinMain() {
         .from('registrants')
         .select('id, serial_no, name, phone, email, qr_token')
         .eq('event_id', session.eventId)
+        .or(rosterFilter(session.sessionId))
       if (data) await cacheRegistrants(session.sessionId, data)
     } catch {}
   }
@@ -65,17 +67,18 @@ export default function CheckinMain() {
   async function fetchLiveStats() {
     try {
       const [totalRes, checkinRes, vipRes] = await Promise.all([
-        supabase.from('registrants').select('id', { count: 'exact', head: true }).eq('event_id', session.eventId),
+        supabase.from('registrants').select('id', { count: 'exact', head: true }).eq('event_id', session.eventId).or(rosterFilter(session.sessionId)),
         supabase.from('checkins').select('id', { count: 'exact', head: true })
           .eq('session_id', session.sessionId)
           .eq('is_cancelled', false),
         supabase
           .from('registrants')
-          .select('id, checkins(id, is_cancelled)')
+          .select('id, checkins(id, session_id, is_cancelled)')
           .eq('event_id', session.eventId)
+          .or(rosterFilter(session.sessionId))
           .eq('is_vip', true),
       ])
-      const vipNotYet = (vipRes.data || []).filter(v => !v.checkins?.some(c => !c.is_cancelled)).length
+      const vipNotYet = (vipRes.data || []).filter(v => !v.checkins?.some(c => !c.is_cancelled && c.session_id === session.sessionId)).length
       setLiveStats({
         total: totalRes.count || 0,
         checkins: checkinRes.count || 0,
@@ -107,21 +110,25 @@ export default function CheckinMain() {
         is_cancelled: false,
       }
 
-      if (isOnline) {
+      // 直接讀 navigator.onLine：鏡頭開著時斷網，isOnline 會是舊值
+      let offline = !navigator.onLine
+      if (!offline) {
         const { error } = await supabase.from('checkins').insert([checkinData])
         if (error) {
           if (error.code === '23505') {
             showResult({ success: false, duplicate: true, name })
             return
           }
-          throw error
+          if (error.code) throw error
+          offline = true // 沒有錯誤代碼 = 連不上伺服器，先存在手機
         }
-      } else {
+      }
+      if (offline) {
         await addPendingCheckin(checkinData)
         await updatePendingCount()
       }
 
-      showResult({ success: true, name, offline: !isOnline })
+      showResult({ success: true, name, offline })
       fetchLiveStats()
     } catch (err) {
       toast.error('報到失敗：' + (err.message || '請重試'))
@@ -137,21 +144,44 @@ export default function CheckinMain() {
       return
     }
     let registrant = null
-    if (isOnline) {
-      const { data } = await supabase
+    let offline = !navigator.onLine
+    if (!offline) {
+      const { data, error } = await supabase
         .from('registrants')
-        .select('id, name')
+        .select('id, name, event_id, session_id')
         .eq('qr_token', rawToken)
-        .single()
+        .maybeSingle()
+      if (error) offline = true
       registrant = data
-    } else {
-      registrant = await getCachedRegistrantByToken(rawToken)
     }
-    if (!registrant) {
+    if (offline) {
+      // 快取的 session_id 是「下載名單時登入的場次」
+      const cached = await getCachedRegistrantByToken(rawToken)
+      registrant = cached?.session_id === session.sessionId ? cached : null
+      if (!registrant) {
+        toast.error('離線名單中找不到此人，可能不屬於本場次')
+        return
+      }
+    } else if (!registrant) {
       toast.error('找不到此報名者')
+      return
+    } else if (!isInRoster(registrant, session)) {
+      await showWrongRoster(registrant)
       return
     }
     await performCheckin(registrant.id, registrant.name)
+  }
+
+  async function showWrongRoster(registrant) {
+    let message = '不在本場次名單'
+    if (registrant.event_id !== session.eventId) {
+      message = '這是其他活動的 QR Code'
+    } else {
+      const { data } = await supabase.from('sessions').select('name').eq('id', registrant.session_id).maybeSingle()
+      if (data?.name) message = `屬於「${data.name}」，不是本場次`
+    }
+    setProcessing(true)
+    showResult({ success: false, name: registrant.name, message })
   }
 
   async function handleNameSearch(keyword) {
@@ -163,6 +193,7 @@ export default function CheckinMain() {
         .from('registrants')
         .select('id, serial_no, name, phone')
         .eq('event_id', session.eventId)
+        .or(rosterFilter(session.sessionId))
         .ilike('name', '%' + keyword + '%')
         .limit(8)
       setNameResults(data || [])
@@ -183,15 +214,23 @@ export default function CheckinMain() {
     setProcessing(true)
     try {
       let registrant = null
-      if (isOnline) {
-        const { data } = await supabase
+      let offline = !navigator.onLine
+      if (!offline) {
+        const { data, error } = await supabase
           .from('registrants')
           .select('id, name')
           .eq('event_id', session.eventId)
+          .or(rosterFilter(session.sessionId))
           .eq('serial_no', serial)
-          .single()
-        registrant = data
-      } else {
+        if (error) offline = true
+        if (data?.length > 1) {
+          toast.error(`編號 ${serial} 有 ${data.length} 位，請改用姓名搜尋`)
+          setProcessing(false)
+          return
+        }
+        registrant = data?.[0]
+      }
+      if (offline) {
         registrant = await getCachedRegistrantBySerial(session.sessionId, serial)
       }
       if (!registrant) {
@@ -323,7 +362,7 @@ export default function CheckinMain() {
               }`}>
                 {scanResult.success
                   ? `報到成功${scanResult.offline ? '（離線）' : ''}`
-                  : scanResult.duplicate ? '已重複報到' : '報到失敗'}
+                  : scanResult.duplicate ? '已重複報到' : scanResult.message || '報到失敗'}
               </p>
               <p className="text-xs text-gray-400 mt-3">點任意處繼續掃描</p>
             </div>

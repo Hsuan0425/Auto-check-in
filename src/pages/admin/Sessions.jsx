@@ -122,9 +122,14 @@ export default function Sessions() {
   }
 
   async function handleDelete(session) {
-    if (!confirm(`確定刪除場次「${session.name}」？`)) return
+    if (!confirm(`確定刪除場次「${session.name}」？該場次的報到記錄會一併刪除，無法復原。`)) return
     const { error } = await supabase.from('sessions').delete().eq('id', session.id)
-    if (error) { toast.error('刪除失敗'); return }
+    if (error) {
+      toast.error(error.code === '23503'
+        ? '此場次已有專屬名單，無法刪除。不使用時請改為關閉場次。'
+        : '刪除失敗', { duration: 6000 })
+      return
+    }
     toast.success('已刪除')
     fetchSessions()
   }
