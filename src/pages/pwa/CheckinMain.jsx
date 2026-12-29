@@ -9,7 +9,7 @@ import { verifyQRToken } from '../../lib/qrcode'
 import { addPendingCheckin, getCachedRegistrantByToken, getCachedRegistrantsByNumber, getPendingCount, cacheRegistrants } from '../../lib/indexeddb'
 import { usePwaSession } from '../../hooks/usePwaSession'
 import { saveCheckin } from '../../lib/checkin'
-import { rosterFilter, isInRoster, numberOf, numberFilter } from '../../lib/roster'
+import { rosterFilter, isInRoster, numberFilter } from '../../lib/roster'
 import { PERSON_SELECT, displayLines } from '../../lib/display'
 import { useDisplayFields } from '../../hooks/useDisplayFields'
 import toast from 'react-hot-toast'
@@ -361,9 +361,8 @@ export default function CheckinMain() {
                   : <XCircle size={64} className="mx-auto mb-3 text-red-500"/>
               }
               <p className="text-3xl font-bold text-gray-900 mb-1">{scanResult.person.name}</p>
-              <p className="font-mono text-lg text-gray-700">{numberOf(scanResult.person)}</p>
               {displayLines(scanResult.person, displayFields).map(l => (
-                <p key={l.label} className="text-lg text-gray-900 break-words"><span className="sr-only">{l.label}：</span>{l.value}</p>
+                <p key={l.key} className="text-lg text-gray-900 break-words">{l.text}</p>
               ))}
               <p className={`mt-2 text-lg font-bold ${
                 scanResult.success ? 'text-green-600' : scanResult.duplicate ? 'text-amber-600' : 'text-red-600'
@@ -468,10 +467,9 @@ export default function CheckinMain() {
                       <div>
                         <p className="font-medium text-gray-900">{r.name}</p>
                         <p className="text-xs text-gray-500">
-                          {displayLines(r, displayFields).map(l => l.value).join('・') || r.phone || ''}
+                          {displayLines(r, displayFields).map(l => l.text).join('・') || r.phone || ''}
                         </p>
                       </div>
-                      <span className="font-mono text-xs text-gray-400 bg-gray-100 px-2 py-1 rounded">{numberOf(r)}</span>
                     </button>
                   ))}
                 </div>

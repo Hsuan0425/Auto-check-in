@@ -2,10 +2,13 @@ import { useEffect, useState, useRef } from 'react'
 import { Users, CheckSquare, TrendingUp, RefreshCw, Search, X, CheckCircle, Clock, UserX } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { usePwaSession } from '../../hooks/usePwaSession'
-import { rosterFilter, numberOf, numberFilter } from '../../lib/roster'
+import { rosterFilter, numberFilter } from '../../lib/roster'
+import { PERSON_SELECT, displayLines } from '../../lib/display'
+import { useDisplayFields } from '../../hooks/useDisplayFields'
 
 export default function PwaStats() {
   const { session } = usePwaSession()
+  const displayFields = useDisplayFields(session)
   const [stats, setStats] = useState(null)
   const [loading, setLoading] = useState(true)
   const [lastUpdated, setLastUpdated] = useState(null)
@@ -59,7 +62,7 @@ export default function PwaStats() {
       // 先找報名者（姓名或編號）
       const { data: regs } = await supabase
         .from('registrants')
-        .select('id, name, serial_no, checkin_no, phone')
+        .select(PERSON_SELECT)
         .eq('event_id', session.eventId)
         .or(rosterFilter(session.sessionId))
         .or(`name.ilike.%${keyword}%,${numberFilter(keyword)}`)
@@ -153,8 +156,10 @@ export default function PwaStats() {
                         : <UserX size={14} className="text-gray-400 flex-shrink-0"/>
                       }
                       <span className="font-semibold text-gray-900">{p.name}</span>
-                      <span className="text-xs text-gray-400 font-mono">{numberOf(p)}</span>
                     </div>
+                    {displayLines(p, displayFields).map(l => (
+                      <p key={l.key} className="text-xs text-gray-600 mt-0.5 pl-5">{l.text}</p>
+                    ))}
                     {p.checkin ? (
                       <div className="mt-1.5 space-y-0.5 pl-5">
                         <p className="text-xs text-green-700 flex items-center gap-1">

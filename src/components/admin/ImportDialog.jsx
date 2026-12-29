@@ -50,7 +50,7 @@ export default function ImportDialog({ rows, textRows, existing, rosterName, eve
           <h2 className="text-lg font-semibold">匯入到「{rosterName}」</h2>
           <p className="text-sm text-gray-500 mt-1">
             {canDisplay
-              ? `確認每一欄的用途，並勾選手機報到時要顯示的資料（最多 ${MAX_DISPLAY} 項，姓名和編號一定會顯示）。`
+              ? `確認每一欄的用途，並勾選手機報到時要顯示的資料（最多 ${MAX_DISPLAY} 項，姓名固定顯示）。`
               : '確認每一欄的用途。建立場次後，才能設定報到時顯示的資料。'}
           </p>
         </div>
@@ -80,7 +80,7 @@ export default function ImportDialog({ rows, textRows, existing, rosterName, eve
                     </td>
                     {canDisplay && (
                       <td className="py-2 text-center">
-                        {['name', 'checkin_no'].includes(c.target)
+                        {c.target === 'name'
                           ? <span className="text-xs text-gray-500">固定顯示</span>
                           : key && <input type="checkbox" className="w-4 h-4" checked={checked} aria-label={c.label + '報到時顯示'}
                               disabled={!checked && displayCount >= MAX_DISPLAY}

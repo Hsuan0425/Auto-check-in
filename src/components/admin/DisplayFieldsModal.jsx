@@ -18,7 +18,7 @@ export default function DisplayFieldsModal({ scopeName, eventFields, initial, on
       <div className="modal-box" onClick={e => e.stopPropagation()}>
         <div className="px-6 pt-6 pb-4 border-b border-gray-100">
           <h2 className="text-lg font-semibold">報到時顯示的資料</h2>
-          <p className="text-sm text-gray-500 mt-1">套用到：{scopeName}。姓名和編號一定會顯示，另外最多選 {MAX_DISPLAY} 項。</p>
+          <p className="text-sm text-gray-500 mt-1">套用到：{scopeName}。姓名固定顯示，另外最多選 {MAX_DISPLAY} 項。</p>
         </div>
         <div className="px-6 py-3 max-h-[50vh] overflow-y-auto divide-y divide-gray-100">
           {options.map(o => {

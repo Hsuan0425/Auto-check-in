@@ -11,7 +11,7 @@ export const TARGETS = [
   ['custom', '其他資料'],
   ['skip', '不匯入'],
 ]
-export const MAX_DISPLAY = 3
+export const MAX_DISPLAY = 4
 
 // 同一種資料有多欄符合時，排前面的優先
 const ALIASES = {

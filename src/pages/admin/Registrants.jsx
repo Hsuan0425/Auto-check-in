@@ -484,7 +484,7 @@ export default function Registrants() {
 
       {sessions.length > 0 && (
         <div className="flex flex-wrap items-center gap-3 text-sm text-gray-600">
-          <span>報到時顯示：姓名、編號{display.map(d => '、' + d.label).join('')}</span>
+          <span>報到時顯示：姓名{display.map(d => '、' + d.label).join('')}</span>
           <button className="text-primary-700 underline" onClick={() => setShowDisplay(true)}>修改</button>
         </div>
       )}

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Crown, RefreshCw, Phone } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { usePwaSession } from '../../hooks/usePwaSession'
-import { rosterFilter, numberOf } from '../../lib/roster'
+import { rosterFilter } from '../../lib/roster'
 import { PERSON_SELECT, displayLines } from '../../lib/display'
 import { useDisplayFields } from '../../hooks/useDisplayFields'
 
@@ -111,10 +111,9 @@ export default function VipList() {
                       <div className="flex items-center gap-2">
                         <Crown size={13} className="text-amber-400" />
                         <span className="font-medium text-gray-900">{v.name}</span>
-                        <span className="text-xs text-gray-400 font-mono">{numberOf(v)}</span>
                       </div>
                       {displayLines(v, displayFields.filter(d => d.key !== 'phone')).map(l => (
-                        <p key={l.label} className="text-xs text-gray-600 mt-0.5">{l.value}</p>
+                        <p key={l.key} className="text-xs text-gray-600 mt-0.5">{l.text}</p>
                       ))}
                       {v.phone && (
                         <a href={'tel:' + v.phone} className="text-xs text-blue-500 flex items-center gap-1 mt-0.5">
@@ -142,10 +141,9 @@ export default function VipList() {
                       <div className="flex items-center gap-2">
                         <Crown size={13} className="text-amber-400" />
                         <span className="font-medium text-gray-700">{v.name}</span>
-                        <span className="text-xs text-gray-400 font-mono">{numberOf(v)}</span>
                       </div>
                       {displayLines(v, displayFields.filter(d => d.key !== 'phone')).map(l => (
-                        <p key={l.label} className="text-xs text-gray-600 mt-0.5">{l.value}</p>
+                        <p key={l.key} className="text-xs text-gray-600 mt-0.5">{l.text}</p>
                       ))}
                       {v.phone && (
                         <a href={'tel:' + v.phone} className="text-xs text-blue-500 flex items-center gap-1 mt-0.5">
