@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useOutletContext } from 'react-router-dom'
 import {
   QrCode, Search, Edit3, Wifi, WifiOff, BarChart2, CheckCircle,
-  XCircle, AlertCircle, ArrowLeftRight, Crown, RefreshCw, Home, Zap
+  XCircle, AlertCircle, Crown, RefreshCw, Home, Zap
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { verifyQRToken } from '../../lib/qrcode'
@@ -285,7 +285,7 @@ export default function CheckinMain() {
 
   function ProgressStrip() {
     return (
-      <div className="mt-4 rounded-2xl bg-white border border-gray-200 overflow-hidden">
+      <div className="mt-4 rounded-lg bg-white border border-gray-200 overflow-hidden">
         <div className="flex items-center justify-between px-4 py-3">
           <div>
             <p className="text-xs text-gray-500">現場進度</p>
@@ -371,34 +371,35 @@ export default function CheckinMain() {
 
         {mode === MODE_HOME && (
           <div className="space-y-4">
-            <div className="rounded-2xl bg-primary-600 text-white p-5">
-              <p className="text-sm text-primary-100">目前選擇的場次</p>
-              <h2 className="text-2xl font-bold mt-1">{session.sessionName}</h2>
-              <p className="text-sm text-primary-100 mt-1">{session.operatorName || '工作人員'} 協助報到</p>
+            <div className="flex items-center justify-between gap-3 rounded-lg bg-white border border-gray-200 px-4 py-3">
+              <div className="min-w-0">
+                <h2 className="text-2xl font-bold text-gray-900 truncate">{session.sessionName}</h2>
+                <p className="text-sm text-gray-500 truncate">報到人員：{session.operatorName || '工作人員'}</p>
+              </div>
               <button
                 onClick={openSwitcher}
-                className="mt-4 w-full flex items-center justify-center gap-2 rounded-xl bg-white py-3 text-base font-bold text-primary-700 active:bg-primary-50"
+                className="shrink-0 rounded-lg border border-primary-600 px-4 py-3 text-base font-bold text-primary-700 active:bg-primary-50"
               >
-                <ArrowLeftRight size={18} /> 切換場次
+                切換場次
               </button>
             </div>
 
             <ProgressStrip />
 
             <div className="grid grid-cols-2 gap-3">
-              <button onClick={() => setMode(MODE_QR)} className="rounded-2xl bg-white border border-gray-200 p-5 text-center active:bg-gray-50">
+              <button onClick={() => setMode(MODE_QR)} className="rounded-lg bg-white border border-gray-200 p-5 text-center active:bg-gray-50">
                 <QrCode size={34} className="mx-auto text-primary-600 mb-2" />
                 <p className="font-bold text-gray-900">一般報到</p>
               </button>
-              <button onClick={() => setMode(MODE_FAST)} className="rounded-2xl bg-primary-600 border border-primary-600 p-5 text-center text-white active:bg-primary-700">
+              <button onClick={() => setMode(MODE_FAST)} className="rounded-lg bg-primary-600 border border-primary-600 p-5 text-center text-white active:bg-primary-700">
                 <Zap size={34} className="mx-auto mb-2" />
                 <p className="font-bold">快速報到</p>
               </button>
-              <button onClick={() => setMode(MODE_MANUAL)} className="rounded-2xl bg-white border border-gray-200 p-5 text-center active:bg-gray-50">
+              <button onClick={() => setMode(MODE_MANUAL)} className="rounded-lg bg-white border border-gray-200 p-5 text-center active:bg-gray-50">
                 <Search size={34} className="mx-auto text-gray-700 mb-2" />
                 <p className="font-bold text-gray-900">姓名 / 編號</p>
               </button>
-              <button onClick={() => navigate('/app/checkin/vip')} className="rounded-2xl bg-amber-50 border border-amber-200 p-5 text-center active:bg-amber-100">
+              <button onClick={() => navigate('/app/checkin/vip')} className="rounded-lg bg-amber-50 border border-amber-200 p-5 text-center active:bg-amber-100">
                 <Crown size={34} className="mx-auto text-amber-500 mb-2" />
                 <p className="font-bold text-amber-800">VIP 接待</p>
                 {liveStats.vipNotYet > 0 && <p className="text-xs text-amber-600 mt-1">未到 {liveStats.vipNotYet} 位</p>}
