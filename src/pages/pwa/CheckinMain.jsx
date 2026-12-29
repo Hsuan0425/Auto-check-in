@@ -39,6 +39,7 @@ export default function CheckinMain() {
   const resultTimerRef = useRef()
   // 鏡頭的回呼函式只會拿到啟動當下的 state，所以鎖定與模式要用 ref
   const lockRef = useRef(false)
+  const shownAtRef = useRef(0)
   const modeRef = useRef(mode)
   modeRef.current = mode
 
@@ -108,10 +109,11 @@ export default function CheckinMain() {
     setProcessing(false)
   }
 
-  // 快速報到：2 秒後自動消失，期間可直接掃下一位。其他模式：停留到按下 X
+  // 快速報到：2 秒後自動消失，期間可直接掃下一位。其他模式：停留到點一下畫面
   function showResult(result) {
     const auto = modeRef.current === MODE_FAST
     clearTimeout(resultTimerRef.current)
+    shownAtRef.current = Date.now()
     setScanResult({ ...result, auto })
     if (auto) {
       unlock()
@@ -120,6 +122,8 @@ export default function CheckinMain() {
   }
 
   function closeResult() {
+    // 連點兩下「確認報到」時，第二下不能把剛出現的結果關掉
+    if (Date.now() - shownAtRef.current < 400) return
     clearTimeout(resultTimerRef.current)
     setScanResult(null)
     unlock()
@@ -381,12 +385,12 @@ export default function CheckinMain() {
       <div className="flex-1 p-4 relative">
         {scanResult && (
           <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40"
-            onClick={scanResult.auto ? closeResult : undefined}>
+            onClick={closeResult}>
             <div role="dialog" aria-label="報到結果" className={`relative rounded-lg px-8 py-10 text-center shadow-xl mx-6 w-full max-w-xs ${
               scanResult.success ? 'bg-green-50' : scanResult.duplicate ? 'bg-amber-50' : 'bg-red-50'
             }`}>
               {!scanResult.auto && (
-                <button autoFocus aria-label="關閉" onClick={closeResult}
+                <button autoFocus aria-label="關閉"
                   className="absolute top-2 right-2 w-12 h-12 flex items-center justify-center rounded-lg text-gray-700 active:bg-black/10">
                   <X size={28} />
                 </button>
