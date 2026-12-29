@@ -1,3 +1,5 @@
+import { normalizeCheckinNo } from './roster.js'
+
 /**
  * Excel 匯入比對：找出每一列是名單裡的哪個人
  * QR Code 綁在人身上，所以寧可判定為新的人，也不能把 QR Code 換給別人。
@@ -21,16 +23,18 @@ export function nextSerial(serials) {
 
 const keys = p => ({
   name: cleanName(p.name), phone: cleanPhone(p.phone), email: cleanEmail(p.email), serial: normalizeSerial(p.serial_no),
+  checkin: normalizeCheckinNo(p.checkin_no),
 })
 const same = (a, b) => a !== '' && a === b
 const differ = (a, b) => a !== '' && b !== '' && a !== b
 
 /**
- * @param rows     Excel 資料 [{ name, phone, email, serial_no }]
+ * @param rows     Excel 資料 [{ name, checkin_no, phone, email, serial_no }]
  * @param existing 現有名單 [{ id, serial_no, name, phone, email }]
- * @returns { items: [{ row, match, serial_no }], missing, sameNameNew }
+ * @param serialReliable Excel 的編號是否能拿來認人（單純的列數不行）
+ * @returns { items: [{ row, match, serial_no }], missing, sameNameNew, duplicates }
  */
-export function matchImport(rows, existing) {
+export function matchImport(rows, existing, { serialReliable = true } = {}) {
   const R = rows.map((row, i) => ({ i, k: keys(row) }))
   const P = existing.map(person => ({ person, k: keys(person) }))
   const match = new Array(rows.length).fill(null)
@@ -45,9 +49,10 @@ export function matchImport(rows, existing) {
   }
   const contradicts = (a, b) => differ(a.phone, b.phone) && differ(a.email, b.email)
 
+  pass((a, b) => same(a.name, b.name) && same(a.checkin, b.checkin))
   pass((a, b) => same(a.name, b.name) && same(a.phone, b.phone))
   pass((a, b) => same(a.name, b.name) && same(a.email, b.email))
-  pass((a, b) => same(a.name, b.name) && same(a.serial, b.serial) && !contradicts(a, b))
+  if (serialReliable) pass((a, b) => same(a.name, b.name) && same(a.serial, b.serial) && !contradicts(a, b))
 
   // 只剩姓名可比：雙方都只剩一位同名時才算同一人
   const count = (list, taken) => {
@@ -60,7 +65,7 @@ export function matchImport(rows, existing) {
   pass((a, b) => same(a.name, b.name) && rowNames[a.name] === 1 && personNames[b.name] === 1 && !contradicts(a, b))
 
   // 改名（例如更正錯字）：編號相同，且手機或 Email 相同
-  pass((a, b) => same(a.serial, b.serial) && (same(a.phone, b.phone) || same(a.email, b.email)))
+  pass((a, b) => (same(a.checkin, b.checkin) || (serialReliable && same(a.serial, b.serial))) && (same(a.phone, b.phone) || same(a.email, b.email)))
 
   // 新的人：Excel 有編號且沒人用就沿用，否則接在最後
   const taken = new Set(existing.map(p => p.serial_no))
@@ -76,10 +81,19 @@ export function matchImport(rows, existing) {
     taken.add(serials[r.i])
   })
 
+  // 匯入後的報到編號不能重複；Excel 留空的人沿用原本的
+  const missing = P.filter(p => !used.has(p)).map(p => p.person)
+  const holders = new Map()
+  const hold = (no, name) => { if (no) holders.set(no, [...(holders.get(no) || []), name]) }
+  R.forEach(r => hold(r.k.checkin || normalizeCheckinNo(match[r.i]?.checkin_no), rows[r.i].name))
+  missing.forEach(p => hold(normalizeCheckinNo(p.checkin_no), p.name + '（現有名單）'))
+  const duplicates = [...holders].filter(([, list]) => list.length > 1).map(([no, list]) => ({ no, names: list }))
+
   const existingNames = new Set(P.map(p => p.k.name))
   return {
     items: rows.map((row, i) => ({ row, match: match[i], serial_no: match[i] ? match[i].serial_no : serials[i] })),
-    missing: P.filter(p => !used.has(p)).map(p => p.person),
+    missing,
+    duplicates,
     sameNameNew: R.filter(r => !match[r.i] && existingNames.has(r.k.name)).map(r => rows[r.i]),
   }
 }

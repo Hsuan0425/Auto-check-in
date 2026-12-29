@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import { Users, CheckSquare, TrendingUp, RefreshCw, Search, X, CheckCircle, Clock, UserX } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { usePwaSession } from '../../hooks/usePwaSession'
-import { rosterFilter } from '../../lib/roster'
+import { rosterFilter, numberOf, numberFilter } from '../../lib/roster'
 
 export default function PwaStats() {
   const { session } = usePwaSession()
@@ -59,10 +59,10 @@ export default function PwaStats() {
       // 先找報名者（姓名或編號）
       const { data: regs } = await supabase
         .from('registrants')
-        .select('id, name, serial_no, phone')
+        .select('id, name, serial_no, checkin_no, phone')
         .eq('event_id', session.eventId)
         .or(rosterFilter(session.sessionId))
-        .or(`name.ilike.%${keyword}%,serial_no.eq.${keyword}`)
+        .or(`name.ilike.%${keyword}%,${numberFilter(keyword)}`)
         .limit(5)
 
       if (!regs || regs.length === 0) {
@@ -118,7 +118,7 @@ export default function PwaStats() {
         <div className="relative">
           <input
             className="input pl-9 pr-8"
-            placeholder="輸入姓名或報名編號..."
+            placeholder="輸入姓名或報到編號..."
             value={query}
             onChange={e => handleQueryChange(e.target.value)}
           />
@@ -153,7 +153,7 @@ export default function PwaStats() {
                         : <UserX size={14} className="text-gray-400 flex-shrink-0"/>
                       }
                       <span className="font-semibold text-gray-900">{p.name}</span>
-                      <span className="text-xs text-gray-400 font-mono">{p.serial_no}</span>
+                      <span className="text-xs text-gray-400 font-mono">{numberOf(p)}</span>
                     </div>
                     {p.checkin ? (
                       <div className="mt-1.5 space-y-0.5 pl-5">

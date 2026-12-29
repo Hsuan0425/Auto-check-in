@@ -8,26 +8,29 @@ import {
 import { supabase } from '../../lib/supabase'
 import { generateQRToken, generateQRCodeDataURL } from '../../lib/qrcode'
 import { parseRegistrantsFromExcel, exportRegistrantsToExcel, downloadImportTemplate } from '../../lib/excel'
-import { matchImport, nextSerial } from '../../lib/importMatch'
-import { SHARED, onlyRoster } from '../../lib/roster'
+import { nextSerial } from '../../lib/importMatch'
+import { cleanHeader } from '../../lib/importFields'
+import { validDisplay } from '../../lib/display'
+import { SHARED, onlyRoster, normalizeCheckinNo, numberOf } from '../../lib/roster'
+import ImportDialog from '../../components/admin/ImportDialog'
+import DisplayFieldsModal from '../../components/admin/DisplayFieldsModal'
 import toast from 'react-hot-toast'
 import JSZip from 'jszip'
 
-const STANDARD_COLS = {
-  '姓名': 'name', 'name': 'name', '中文姓名': 'name', '英文姓名': 'name',
-  '姓名（必填）': 'name', '報名人姓名': 'name',
-  '手機': 'phone', 'phone': 'phone', '電話': 'phone', '聯絡電話': 'phone',
-  '手機號碼': 'phone', '行動電話': 'phone', '聯絡手機': 'phone',
-  'Email': 'email', 'email': 'email', '電子郵件': 'email', 'e-mail': 'email',
-  'E-mail': 'email', 'EMAIL': 'email', '信箱': 'email',
-  '備註': 'notes', 'notes': 'notes', '备注': 'notes', '附註': 'notes', '備注': 'notes',
-  '報名編號': 'serial_no', 'serial_no': 'serial_no', '編號': 'serial_no', '序號': 'serial_no',
-  '報到狀態': null, '報到': null,
+// 同一份名單內報到編號不可重複；有重複時回傳那個人
+function findSameNumber(registrants, checkinNo, exceptId) {
+  const no = normalizeCheckinNo(checkinNo)
+  return no ? registrants.find(r => r.id !== exceptId && r.checkin_no === no) : null
 }
 
 function RegistrantForm({ form, setForm, customValues, setCustomValues, eventFields, loading, onSubmit, onClose, submitLabel }) {
   return (
     <form onSubmit={onSubmit} className="px-6 py-5 space-y-4 max-h-[70vh] overflow-y-auto">
+      <div>
+        <label className="block text-sm font-medium text-gray-700 mb-1">報到編號</label>
+        <input className="input font-mono" placeholder="例：A001，可空白" value={form.checkin_no}
+          onChange={e => setForm(p => ({ ...p, checkin_no: e.target.value }))} />
+      </div>
       <div>
         <label className="block text-sm font-medium text-gray-700 mb-1">姓名 *</label>
         <input className="input" placeholder="請輸入姓名" value={form.name}
@@ -84,14 +87,16 @@ function RegistrantForm({ form, setForm, customValues, setCustomValues, eventFie
   )
 }
 
-function AddRegistrantModal({ eventId, rosterId, rosterName, eventFields, onClose, onSave }) {
-  const [form, setForm] = useState({ name: '', phone: '', email: '', notes: '' })
+function AddRegistrantModal({ registrants, eventId, rosterId, rosterName, eventFields, onClose, onSave }) {
+  const [form, setForm] = useState({ checkin_no: '', name: '', phone: '', email: '', notes: '' })
   const [customValues, setCustomValues] = useState({})
   const [loading, setLoading] = useState(false)
 
   async function handleSubmit(e) {
     e.preventDefault()
     if (!form.name.trim()) { toast.error('請輸入姓名'); return }
+    const same = findSameNumber(registrants, form.checkin_no)
+    if (same) { toast.error(`報到編號已被「${same.name}」使用`); return }
     setLoading(true)
     try {
       // 取這份名單的最大編號 +1（用人數計算的話，刪除過人就會撞號）
@@ -103,7 +108,7 @@ function AddRegistrantModal({ eventId, rosterId, rosterName, eventFields, onClos
       const qr_token = await generateQRToken(tempId)
       const { data, error } = await supabase.from('registrants').insert([{
         event_id: eventId, session_id: rosterId === SHARED ? null : rosterId, serial_no, qr_token,
-        name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim(), notes: form.notes.trim(),
+        checkin_no: normalizeCheckinNo(form.checkin_no) || null, name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim(), notes: form.notes.trim(),
       }]).select().single()
       if (error) throw error
       const fieldValues = Object.entries(customValues).filter(([, val]) => val?.trim())
@@ -133,9 +138,9 @@ function AddRegistrantModal({ eventId, rosterId, rosterName, eventFields, onClos
   )
 }
 
-function EditRegistrantModal({ registrant, eventFields, onClose, onSave }) {
+function EditRegistrantModal({ registrants, registrant, eventFields, onClose, onSave }) {
   const [form, setForm] = useState({
-    name: registrant.name || '', phone: registrant.phone || '',
+    checkin_no: registrant.checkin_no || '', name: registrant.name || '', phone: registrant.phone || '',
     email: registrant.email || '', notes: registrant.notes || '',
   })
   const [customValues, setCustomValues] = useState({})
@@ -153,10 +158,12 @@ function EditRegistrantModal({ registrant, eventFields, onClose, onSave }) {
   async function handleSubmit(e) {
     e.preventDefault()
     if (!form.name.trim()) { toast.error('請輸入姓名'); return }
+    const same = findSameNumber(registrants, form.checkin_no, registrant.id)
+    if (same) { toast.error(`報到編號已被「${same.name}」使用`); return }
     setLoading(true)
     try {
       const { error } = await supabase.from('registrants').update({
-        name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim(), notes: form.notes.trim(),
+        checkin_no: normalizeCheckinNo(form.checkin_no) || null, name: form.name.trim(), phone: form.phone.trim(), email: form.email.trim(), notes: form.notes.trim(),
       }).eq('id', registrant.id)
       if (error) throw error
       for (const field of eventFields) {
@@ -205,6 +212,8 @@ export default function Registrants() {
   const [showAdd, setShowAdd] = useState(false)
   const [editTarget, setEditTarget] = useState(null)
   const [importing, setImporting] = useState(false)
+  const [importFile, setImportFile] = useState(null)
+  const [showDisplay, setShowDisplay] = useState(false)
   const [generatingQR, setGeneratingQR] = useState(false)
   const [selectedIds, setSelectedIds] = useState(new Set())
   const [downloadedIds, setDownloadedIds] = useState(() => {
@@ -220,7 +229,7 @@ export default function Registrants() {
 
   async function loadRosters() {
     const [sessionsRes, sharedRes] = await Promise.all([
-      supabase.from('sessions').select('id, name').eq('event_id', eventId).order('created_at'),
+      supabase.from('sessions').select('id, name, display_fields').eq('event_id', eventId).order('created_at'),
       supabase.from('registrants').select('id', { count: 'exact', head: true }).eq('event_id', eventId).is('session_id', null),
     ])
     const list = sessionsRes.data || []
@@ -248,7 +257,7 @@ export default function Registrants() {
     setLoading(true)
     const [eventRes, regRes, fieldsRes] = await Promise.all([
       supabase.from('events').select('name').eq('id', eventId).single(),
-      onlyRoster(supabase.from('registrants').select('id, serial_no, name, phone, email, notes, qr_token, is_vip, created_at, checkins(count)').eq('event_id', eventId), rosterId).order('serial_no'),
+      onlyRoster(supabase.from('registrants').select('id, serial_no, checkin_no, name, phone, email, notes, qr_token, is_vip, created_at, checkins(count)').eq('event_id', eventId), rosterId).order('serial_no'),
       supabase.from('event_fields').select('*').eq('event_id', eventId).order('sort_order'),
     ])
     if (seq !== fetchSeq.current) return // 已切到別份名單，丟棄舊結果
@@ -260,6 +269,8 @@ export default function Registrants() {
   }
 
   const rosterName = rosterId === SHARED ? '所有場次共用' : sessions.find(s => s.id === rosterId)?.name || ''
+  const rosterSession = rosterId === SHARED ? sessions[0] : sessions.find(s => s.id === rosterId)
+  const display = validDisplay(rosterSession?.display_fields)
   const exportName = (event?.name || '活動') + (rosterId === SHARED ? '' : '_' + rosterName)
 
   function saveDownloadedIds(newSet) {
@@ -269,7 +280,7 @@ export default function Registrants() {
 
   function getFilteredList() {
     let list = registrants
-    if (search) list = list.filter(r => r.name?.includes(search) || r.serial_no?.includes(search) || r.phone?.includes(search) || r.email?.includes(search))
+    if (search) list = list.filter(r => r.name?.includes(search) || r.serial_no?.includes(search) || r.checkin_no?.includes(search.trim().toUpperCase()) || r.phone?.includes(search) || r.email?.includes(search))
     if (filterUndownloaded) list = list.filter(r => !downloadedIds.has(r.id))
     return list
   }
@@ -287,64 +298,61 @@ export default function Registrants() {
     setSelectedIds(prev => { const next = new Set(prev); if (next.has(id)) next.delete(id); else next.add(id); return next })
   }
 
-  async function handleImport(e) {
+  // 選檔後先開確認視窗，按下匯入才寫入
+  async function handleFile(e) {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
     setImporting(true)
     try {
-      const rows = await parseRegistrantsFromExcel(file)
+      const { rows, textRows } = await parseRegistrantsFromExcel(file)
       if (rows.length === 0) { toast.error('Excel 無資料'); return }
-      const allKeys = Object.keys(rows[0] || {})
-      // 建立欄位別名反查表（只對應有值的 STANDARD_COLS，null 表示忽略該欄）
-      const colMap = {}
-      allKeys.forEach(k => { if (STANDARD_COLS[k]) colMap[STANDARD_COLS[k]] = k })
-      if (!colMap['name']) {
-        toast.error('找不到姓名欄位，請確認 Excel 欄位名稱。目前欄位：' + allKeys.slice(0, 5).join('、'), { duration: 8000 })
-        return
+      const { data: existing, error } = await onlyRoster(
+        supabase.from('registrants').select('id, serial_no, checkin_no, name, phone, email').eq('event_id', eventId), rosterId)
+      if (error) throw error
+      setImportFile({ rows, textRows, existing })
+    } catch (err) {
+      toast.error('讀取失敗：' + err.message)
+    } finally { setImporting(false) }
+  }
+
+  async function saveDisplay(list) {
+    // 共用名單套用到所有場次，專屬名單只套用到該場次
+    let query = supabase.from('sessions').update({ display_fields: list })
+    query = rosterId === SHARED ? query.eq('event_id', eventId) : query.eq('id', rosterId)
+    const { error } = await query
+    if (error) throw error
+    setSessions(prev => prev.map(s => rosterId === SHARED || s.id === rosterId ? { ...s, display_fields: list } : s))
+  }
+
+  async function runImport({ columns, plan, displayColumns, keptDisplay }) {
+    setImportFile(null)
+    setImporting(true)
+    const toastId = toast.loading('匯入中（0/' + plan.items.length + '）...')
+    try {
+      // 新的欄位建立為此活動的自訂欄位
+      const fieldIdOf = {}
+      let sortOrder = eventFields.length
+      for (const c of columns.filter(c => c.target === 'custom')) {
+        const known = eventFields.find(f => cleanHeader(f.name) === c.label)
+        if (known) { fieldIdOf[c.header] = known.id; continue }
+        const { data, error } = await supabase.from('event_fields').insert([{
+          event_id: eventId, name: c.label, field_type: 'text', sort_order: sortOrder++,
+        }]).select('id').single()
+        if (error) throw error
+        fieldIdOf[c.header] = data.id
       }
-      const { data: existing, error: existingError } = await onlyRoster(
-        supabase.from('registrants').select('id, serial_no, name, phone, email').eq('event_id', eventId), rosterId)
-      if (existingError) throw existingError
-      // 「序號」只是列數，重新排序就會變，不能拿來認人
-      const serialCol = ['報名編號', 'serial_no', '編號'].find(k => allKeys.includes(k))
-      const cell = (row, field) => String(row[colMap[field]] ?? '').trim()
-      const people = rows.map(row => ({
-        name: cell(row, 'name'), phone: cell(row, 'phone'), email: cell(row, 'email'),
-        serial_no: serialCol ? row[serialCol] : '', source: row,
-      })).filter(p => p.name)
-      const { items, missing, sameNameNew } = matchImport(people, existing)
-      if (existing.length > 0) {
-        const names = list => list.slice(0, 5).map(p => p.name).join('、') + (list.length > 5 ? '…' : '')
-        const matchedCount = items.filter(i => i.match).length
-        const lines = [
-          `匯入到「${rosterName}」：`,
-          `・更新 ${matchedCount} 人（編號和 QR Code 不變）`,
-          `・新增 ${items.length - matchedCount} 人`,
-        ]
-        if (missing.length > 0) lines.push(`・${missing.length} 人不在這次 Excel 裡，會保留在名單：${names(missing)}`)
-        if (sameNameNew.length > 0) lines.push(`\n請留意：有 ${sameNameNew.length} 人與現有名單同名，但無法確定是同一人，會新增為另一人：${names(sameNameNew)}`)
-        if (!confirm(lines.join('\n') + '\n\n確定匯入？')) return
-      }
-      // 非標準欄位（且不在 STANDARD_COLS 中）建立為自訂欄位
-      const customColNames = allKeys.filter(k => !(k in STANDARD_COLS))
-      let currentFields = [...eventFields]
-      for (const colName of customColNames) {
-        if (!currentFields.find(f => f.name === colName)) {
-          const { data: newField } = await supabase.from('event_fields').insert([{
-            event_id: eventId, name: colName, field_type: 'text', sort_order: currentFields.length,
-          }]).select().single()
-          if (newField) currentFields.push(newField)
-        }
-      }
+
+      const has = target => columns.some(c => c.target === target)
+      const batch = []
       let updated = 0, inserted = 0, failed = 0
-      const toastId = toast.loading('匯入中（0/' + items.length + '）...')
-      const fieldValuesBatch = []
-      for (let i = 0; i < items.length; i++) {
-        const { row: person, match, serial_no } = items[i]
-        const row = person.source
-        // Excel 沒有的欄位不要動，避免清空原本的手機或 Email
+      for (let i = 0; i < plan.items.length; i++) {
+        const { row: person, match, serial_no } = plan.items[i]
+        // Excel 沒有的欄位不要動，避免清空原本的資料
         const values = { name: person.name }
-        for (const f of ['phone', 'email', 'notes']) if (colMap[f]) values[f] = cell(row, f)
+        for (const f of ['phone', 'email', 'notes']) if (has(f)) values[f] = person[f]
+        const checkinNo = normalizeCheckinNo(person.checkin_no)
+        if (checkinNo) values.checkin_no = checkinNo
         let registrantId
         if (match) {
           const { error } = await supabase.from('registrants').update(values).eq('id', match.id)
@@ -352,31 +360,37 @@ export default function Registrants() {
           else { failed++; console.error('update error row', i, error) }
         } else {
           const qr_token = await generateQRToken(crypto.randomUUID())
-          const { data: newR, error } = await supabase.from('registrants').insert([{
+          const { data, error } = await supabase.from('registrants').insert([{
             event_id: eventId, session_id: rosterId === SHARED ? null : rosterId, serial_no, qr_token, ...values,
           }]).select('id').single()
-          if (!error && newR) { registrantId = newR.id; inserted++ }
+          if (!error && data) { registrantId = data.id; inserted++ }
           else { failed++; console.error('insert error row', i, error) }
         }
         if (registrantId) {
-          for (const field of currentFields) {
-            const val = String(row[field.name] || '').trim()
-            if (val) fieldValuesBatch.push({ registrant_id: registrantId, field_id: field.id, value: val })
+          for (const [header, value] of Object.entries(person.custom)) {
+            if (value) batch.push({ registrant_id: registrantId, field_id: fieldIdOf[header], value })
           }
         }
-        if ((i + 1) % 20 === 0) toast.loading('匯入中（' + (i + 1) + '/' + items.length + '）...', { id: toastId })
+        if ((i + 1) % 20 === 0) toast.loading('匯入中（' + (i + 1) + '/' + plan.items.length + '）...', { id: toastId })
       }
-      // 批次寫入自訂欄位值（每次最多100筆）
-      for (let c = 0; c < fieldValuesBatch.length; c += 100) {
-        await supabase.from('registrant_field_values').upsert(
-          fieldValuesBatch.slice(c, c + 100), { onConflict: 'registrant_id,field_id' })
+      for (let c = 0; c < batch.length; c += 100) {
+        const { error } = await supabase.from('registrant_field_values').upsert(
+          batch.slice(c, c + 100), { onConflict: 'registrant_id,field_id' })
+        if (error) throw error
+      }
+      if (sessions.length > 0) {
+        await saveDisplay([...keptDisplay, ...displayColumns.map(c => ({
+          key: c.target === 'custom' ? 'field:' + fieldIdOf[c.header] : c.target, label: c.label,
+        }))])
       }
       const failMsg = failed > 0 ? ('，失敗 ' + failed + ' 筆') : ''
       toast.success('匯入完成：更新 ' + updated + ' 人、新增 ' + inserted + ' 人' + failMsg, { id: toastId, duration: 6000 })
-      fetchData()
     } catch (err) {
-      toast.error('匯入失敗：' + err.message)
-    } finally { setImporting(false); e.target.value = '' }
+      toast.error('匯入中斷：' + err.message + '。修正後重新匯入同一份檔案即可。', { id: toastId, duration: 8000 })
+    } finally {
+      setImporting(false)
+      fetchData()
+    }
   }
 
   async function downloadQRCodes(targets) {
@@ -388,7 +402,7 @@ export default function Registrants() {
       for (let i = 0; i < targets.length; i++) {
         const r = targets[i]
         const dataUrl = await generateQRCodeDataURL(r.qr_token)
-        const safeName = (r.serial_no + '_' + r.name).replace(/[\/\\:*?"<>|\r\n]/g, '_')
+        const safeName = (numberOf(r) + '_' + r.name).replace(/[\/\\:*?"<>|\r\n]/g, '_')
         zip.file(safeName + '.png', dataUrl.split(',')[1], { base64: true })
         if ((i + 1) % 10 === 0) toast.loading('產生 QR Code 中... (' + (i + 1) + '/' + targets.length + ')', { id: toastId })
       }
@@ -468,12 +482,19 @@ export default function Registrants() {
         )}
       </div>
 
+      {sessions.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 text-sm text-gray-600">
+          <span>報到時顯示：姓名、編號{display.map(d => '、' + d.label).join('')}</span>
+          <button className="text-primary-700 underline" onClick={() => setShowDisplay(true)}>修改</button>
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-2">
         <button className="btn-primary" disabled={!rosterId} onClick={() => setShowAdd(true)}><Plus size={15} /> 手動新增</button>
         <button className="btn-secondary" onClick={() => fileInputRef.current?.click()} disabled={importing || !rosterId || loading}>
           <Upload size={15} /> {importing ? '匯入中...' : 'Excel 匯入'}
         </button>
-        <input ref={fileInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImport} />
+        <input ref={fileInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleFile} />
         <button className="btn-secondary" onClick={downloadImportTemplate}><FileDown size={15} /> 下載範本</button>
         <button className="btn-secondary" onClick={() => exportRegistrantsToExcel(registrants, exportName.replace(/[\/\\:*?"<>|]/g, '_'), eventFields)} disabled={registrants.length === 0}>
           <Download size={15} /> 匯出 Excel
@@ -490,7 +511,7 @@ export default function Registrants() {
       </div>
 
       <div className="bg-blue-50 border border-blue-100 rounded-lg px-4 py-2.5 text-xs text-blue-700">
-        重新匯入時會用姓名加手機、Email 或報名編號找出同一個人並更新，Excel 順序改變也不影響 QR Code。找不到的人會新增，不會刪除任何人。
+        重新匯入時會用姓名加報到編號、手機或 Email 找出同一個人並更新，Excel 順序改變也不影響 QR Code。找不到的人會新增，不會刪除任何人。
       </div>
 
       <div className="flex gap-2">
@@ -529,7 +550,7 @@ export default function Registrants() {
                     {allSelected ? <CheckSquare size={16} className="text-primary-600" /> : <Square size={16} />}
                   </button>
                 </th>
-                <th>編號</th><th>姓名</th>
+                <th>編號</th><th className="whitespace-nowrap">報到編號</th><th>姓名</th>
                 <th className="hidden sm:table-cell">手機</th>
                 <th className="hidden md:table-cell">Email</th>
                 <th><span title="VIP 貴賓人數">VIP ({registrants.filter(r => r.is_vip).length})</span></th><th>報到</th><th>QR</th><th></th>
@@ -548,6 +569,7 @@ export default function Registrants() {
                       </button>
                     </td>
                     <td className="font-mono text-xs text-gray-500">{r.serial_no}</td>
+                    <td className="font-mono text-sm text-gray-900">{r.checkin_no || '-'}</td>
                     <td className="font-medium">
                       {r.name}
                       {r.notes && <span className="ml-1.5 text-xs text-gray-400 cursor-help" title={'備註：' + r.notes}>✏️</span>}
@@ -579,8 +601,20 @@ export default function Registrants() {
         </div>
       )}
 
-      {showAdd && <AddRegistrantModal eventId={eventId} rosterId={rosterId} rosterName={rosterName} eventFields={eventFields} onClose={() => setShowAdd(false)} onSave={() => { setShowAdd(false); fetchData() }} />}
-      {editTarget && <EditRegistrantModal registrant={editTarget} eventFields={eventFields} onClose={() => setEditTarget(null)} onSave={() => { setEditTarget(null); fetchData() }} />}
+      {importFile && (
+        <ImportDialog {...importFile} rosterName={rosterName} eventFields={eventFields} display={display}
+          canDisplay={sessions.length > 0} onCancel={() => setImportFile(null)} onConfirm={runImport} />
+      )}
+      {showDisplay && (
+        <DisplayFieldsModal scopeName={rosterId === SHARED ? '所有場次' : rosterName} eventFields={eventFields} initial={display}
+          onClose={() => setShowDisplay(false)}
+          onSave={async list => {
+            try { await saveDisplay(list); toast.success('已儲存'); setShowDisplay(false) }
+            catch (err) { toast.error('儲存失敗：' + err.message) }
+          }} />
+      )}
+      {showAdd && <AddRegistrantModal registrants={registrants} eventId={eventId} rosterId={rosterId} rosterName={rosterName} eventFields={eventFields} onClose={() => setShowAdd(false)} onSave={() => { setShowAdd(false); fetchData() }} />}
+      {editTarget && <EditRegistrantModal registrants={registrants} registrant={editTarget} eventFields={eventFields} onClose={() => setEditTarget(null)} onSave={() => { setEditTarget(null); fetchData() }} />}
     </div>
   )
 }

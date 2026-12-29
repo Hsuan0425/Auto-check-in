@@ -1,3 +1,5 @@
+import { matchesNumber } from './roster.js'
+
 /**
  * IndexedDB 離線儲存工具
  * 用於 PWA 手機端離線報到資料暫存與同步
@@ -83,7 +85,7 @@ export async function getCachedRegistrantByToken(qrToken) {
   })
 }
 
-export async function getCachedRegistrantBySerial(sessionId, serialNo) {
+export async function getCachedRegistrantsByNumber(sessionId, number) {
   const database = await openDB()
   const tx = database.transaction(STORE_REGISTRANTS, 'readonly')
   const store = tx.objectStore(STORE_REGISTRANTS)
@@ -91,10 +93,7 @@ export async function getCachedRegistrantBySerial(sessionId, serialNo) {
 
   return new Promise((resolve, reject) => {
     allReq.onsuccess = () => {
-      const result = allReq.result.find(
-        r => r.session_id === sessionId && r.serial_no === serialNo
-      )
-      resolve(result || null)
+      resolve(allReq.result.filter(r => r.session_id === sessionId && matchesNumber(r, number)))
     }
     allReq.onerror = reject
   })

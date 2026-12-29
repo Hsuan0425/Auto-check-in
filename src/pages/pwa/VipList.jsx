@@ -2,10 +2,13 @@ import { useEffect, useState } from 'react'
 import { Crown, RefreshCw, Phone } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { usePwaSession } from '../../hooks/usePwaSession'
-import { rosterFilter } from '../../lib/roster'
+import { rosterFilter, numberOf } from '../../lib/roster'
+import { PERSON_SELECT, displayLines } from '../../lib/display'
+import { useDisplayFields } from '../../hooks/useDisplayFields'
 
 export default function VipList() {
   const { session } = usePwaSession()
+  const displayFields = useDisplayFields(session)
   const [vips, setVips] = useState([])
   const [loading, setLoading] = useState(true)
   const [lastUpdated, setLastUpdated] = useState(null)
@@ -17,7 +20,7 @@ export default function VipList() {
     const { data, error } = await supabase
       .from('registrants')
       .select(`
-        id, serial_no, name, phone, is_vip,
+        ${PERSON_SELECT}, is_vip,
         checkins(id, session_id, checked_at, is_cancelled)
       `)
       .eq('event_id', session.eventId)
@@ -108,8 +111,11 @@ export default function VipList() {
                       <div className="flex items-center gap-2">
                         <Crown size={13} className="text-amber-400" />
                         <span className="font-medium text-gray-900">{v.name}</span>
-                        <span className="text-xs text-gray-400 font-mono">{v.serial_no}</span>
+                        <span className="text-xs text-gray-400 font-mono">{numberOf(v)}</span>
                       </div>
+                      {displayLines(v, displayFields.filter(d => d.key !== 'phone')).map(l => (
+                        <p key={l.label} className="text-xs text-gray-600 mt-0.5">{l.value}</p>
+                      ))}
                       {v.phone && (
                         <a href={'tel:' + v.phone} className="text-xs text-blue-500 flex items-center gap-1 mt-0.5">
                           <Phone size={10} />{v.phone}
@@ -136,8 +142,11 @@ export default function VipList() {
                       <div className="flex items-center gap-2">
                         <Crown size={13} className="text-amber-400" />
                         <span className="font-medium text-gray-700">{v.name}</span>
-                        <span className="text-xs text-gray-400 font-mono">{v.serial_no}</span>
+                        <span className="text-xs text-gray-400 font-mono">{numberOf(v)}</span>
                       </div>
+                      {displayLines(v, displayFields.filter(d => d.key !== 'phone')).map(l => (
+                        <p key={l.label} className="text-xs text-gray-600 mt-0.5">{l.value}</p>
+                      ))}
                       {v.phone && (
                         <a href={'tel:' + v.phone} className="text-xs text-blue-500 flex items-center gap-1 mt-0.5">
                           <Phone size={10} />{v.phone}

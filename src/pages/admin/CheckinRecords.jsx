@@ -67,7 +67,7 @@ export default function CheckinRecords() {
       supabase.from('checkins')
         .select(`
           id, checked_at, operator_name, is_cancelled, device_id,
-          registrants(name, serial_no, phone),
+          registrants(name, serial_no, checkin_no, phone, email),
           sessions(name)
         `)
         .in('session_id',
@@ -96,25 +96,28 @@ export default function CheckinRecords() {
 
   function toggleSort(col) {
     if (sortBy === col) setSortDir(d => d === 'asc' ? 'desc' : 'asc')
-    else { setSortBy(col); setSortDir(col === 'serial_no' ? 'asc' : 'desc') }
+    else { setSortBy(col); setSortDir(col === 'checked_at' ? 'desc' : 'asc') }
   }
 
   const filtered = checkins
     .filter(c =>
       c.registrants?.name?.includes(search) ||
       c.registrants?.serial_no?.includes(search) ||
+      c.registrants?.checkin_no?.includes(search.trim().toUpperCase()) ||
       c.sessions?.name?.includes(search)
     )
     .sort((a, b) => {
       let va, vb
-      if (sortBy === 'serial_no') {
-        va = a.registrants?.serial_no || ''
-        vb = b.registrants?.serial_no || ''
+      if (sortBy !== 'checked_at') {
+        va = a.registrants?.[sortBy] || ''
+        vb = b.registrants?.[sortBy] || ''
       } else {
         va = a.checked_at || ''
         vb = b.checked_at || ''
       }
-      return sortDir === 'asc' ? va.localeCompare(vb) : vb.localeCompare(va)
+      // numeric：A2 排在 A10 前面
+      const order = va.localeCompare(vb, undefined, { numeric: true })
+      return sortDir === 'asc' ? order : -order
     })
 
   return (
@@ -158,6 +161,12 @@ export default function CheckinRecords() {
                 >
                   編號 {sortBy === 'serial_no' ? (sortDir === 'asc' ? '↑' : '↓') : <span className="text-gray-300">↕</span>}
                 </th>
+                <th
+                  className="cursor-pointer select-none whitespace-nowrap"
+                  onClick={() => toggleSort('checkin_no')}
+                >
+                  報到編號 {sortBy === 'checkin_no' ? (sortDir === 'asc' ? '↑' : '↓') : <span className="text-gray-300">↕</span>}
+                </th>
                 <th>姓名</th>
                 <th className="hidden sm:table-cell">場次</th>
                 <th
@@ -174,13 +183,14 @@ export default function CheckinRecords() {
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="text-center text-gray-400 py-12">
+                  <td colSpan={8} className="text-center text-gray-400 py-12">
                     {search ? '找不到符合記錄' : '尚無報到記錄'}
                   </td>
                 </tr>
               ) : filtered.map(c => (
                 <tr key={c.id} className={c.is_cancelled ? 'opacity-50' : ''}>
                   <td className="font-mono text-xs text-gray-500">{c.registrants?.serial_no || '-'}</td>
+                  <td className="font-mono text-sm text-gray-900">{c.registrants?.checkin_no || '-'}</td>
                   <td>
                     <p className="font-medium">{c.registrants?.name}</p>
                   </td>

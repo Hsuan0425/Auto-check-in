@@ -6,10 +6,12 @@ import {
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { verifyQRToken } from '../../lib/qrcode'
-import { addPendingCheckin, getCachedRegistrantByToken, getCachedRegistrantBySerial, getPendingCount, cacheRegistrants } from '../../lib/indexeddb'
+import { addPendingCheckin, getCachedRegistrantByToken, getCachedRegistrantsByNumber, getPendingCount, cacheRegistrants } from '../../lib/indexeddb'
 import { usePwaSession } from '../../hooks/usePwaSession'
 import { saveCheckin } from '../../lib/checkin'
-import { rosterFilter, isInRoster } from '../../lib/roster'
+import { rosterFilter, isInRoster, numberOf, numberFilter } from '../../lib/roster'
+import { PERSON_SELECT, displayLines } from '../../lib/display'
+import { useDisplayFields } from '../../hooks/useDisplayFields'
 import toast from 'react-hot-toast'
 import QrScanner from './QrScanner'
 
@@ -21,6 +23,7 @@ const MODE_MANUAL = 'manual'
 export default function CheckinMain() {
   const { session } = usePwaSession()
   const navigate = useNavigate()
+  const displayFields = useDisplayFields(session)
   const { canSwitch, openSwitcher } = useOutletContext()
   const [mode, setMode] = useState(MODE_HOME)
   const [manualSerial, setManualSerial] = useState('')
@@ -59,7 +62,7 @@ export default function CheckinMain() {
     try {
       const { data } = await supabase
         .from('registrants')
-        .select('id, serial_no, name, phone, email, qr_token')
+        .select(PERSON_SELECT + ', qr_token')
         .eq('event_id', session.eventId)
         .or(rosterFilter(session.sessionId))
       if (data) await cacheRegistrants(session.sessionId, data)
@@ -98,14 +101,14 @@ export default function CheckinMain() {
     }, 2000)
   }
 
-  async function performCheckin(registrantId, name) {
+  async function performCheckin(person) {
     if (processing) return
     setProcessing(true)
 
     try {
       const checkinData = {
         session_id: session.sessionId,
-        registrant_id: registrantId,
+        registrant_id: person.id,
         checked_at: new Date().toISOString(),
         operator_name: session.operatorName || '工作人員',
         device_id: session.deviceId,
@@ -117,7 +120,7 @@ export default function CheckinMain() {
       if (!offline) {
         try {
           if (await saveCheckin(supabase, checkinData) === 'duplicate') {
-            showResult({ success: false, duplicate: true, name })
+            showResult({ success: false, duplicate: true, person })
             return
           }
         } catch (error) {
@@ -130,7 +133,7 @@ export default function CheckinMain() {
         await updatePendingCount()
       }
 
-      showResult({ success: true, name, offline })
+      showResult({ success: true, person, offline })
       fetchLiveStats()
     } catch (err) {
       toast.error('報到失敗：' + (err.message || '請重試'))
@@ -150,7 +153,7 @@ export default function CheckinMain() {
     if (!offline) {
       const { data, error } = await supabase
         .from('registrants')
-        .select('id, name, event_id, session_id')
+        .select(PERSON_SELECT)
         .eq('qr_token', rawToken)
         .maybeSingle()
       if (error) offline = true
@@ -171,7 +174,7 @@ export default function CheckinMain() {
       await showWrongRoster(registrant)
       return
     }
-    await performCheckin(registrant.id, registrant.name)
+    await performCheckin(registrant)
   }
 
   async function showWrongRoster(registrant) {
@@ -183,7 +186,7 @@ export default function CheckinMain() {
       if (data?.name) message = `屬於「${data.name}」，不是本場次`
     }
     setProcessing(true)
-    showResult({ success: false, name: registrant.name, message })
+    showResult({ success: false, person: registrant, message })
   }
 
   async function handleNameSearch(keyword) {
@@ -193,7 +196,7 @@ export default function CheckinMain() {
     try {
       const { data } = await supabase
         .from('registrants')
-        .select('id, serial_no, name, phone')
+        .select(PERSON_SELECT)
         .eq('event_id', session.eventId)
         .or(rosterFilter(session.sessionId))
         .ilike('name', '%' + keyword + '%')
@@ -206,7 +209,7 @@ export default function CheckinMain() {
   async function handleNameCheckin(registrant) {
     setNameSearch('')
     setNameResults([])
-    await performCheckin(registrant.id, registrant.name)
+    await performCheckin(registrant)
   }
 
   async function handleManualCheckin(e) {
@@ -215,33 +218,34 @@ export default function CheckinMain() {
     if (!serial) return
     setProcessing(true)
     try {
-      let registrant = null
+      let found = []
       let offline = !navigator.onLine
       if (!offline) {
         const { data, error } = await supabase
           .from('registrants')
-          .select('id, name')
+          .select(PERSON_SELECT)
           .eq('event_id', session.eventId)
           .or(rosterFilter(session.sessionId))
-          .eq('serial_no', serial)
+          .or(numberFilter(serial))
         if (error) offline = true
-        if (data?.length > 1) {
-          toast.error(`編號 ${serial} 有 ${data.length} 位，請改用姓名搜尋`)
-          setProcessing(false)
-          return
-        }
-        registrant = data?.[0]
+        found = data || []
       }
       if (offline) {
-        registrant = await getCachedRegistrantBySerial(session.sessionId, serial)
+        found = await getCachedRegistrantsByNumber(session.sessionId, serial)
       }
+      if (found.length > 1) {
+        toast.error(`編號 ${serial} 有 ${found.length} 位，請改用姓名搜尋`)
+        setProcessing(false)
+        return
+      }
+      const registrant = found[0]
       if (!registrant) {
         toast.error(`找不到編號 ${serial} 的報名者`)
         setProcessing(false)
         return
       }
       setManualSerial('')
-      await performCheckin(registrant.id, registrant.name)
+      await performCheckin(registrant)
     } catch (err) {
       toast.error('查詢失敗：' + err.message)
       setProcessing(false)
@@ -356,8 +360,12 @@ export default function CheckinMain() {
                   ? <AlertCircle size={64} className="mx-auto mb-3 text-amber-500"/>
                   : <XCircle size={64} className="mx-auto mb-3 text-red-500"/>
               }
-              <p className="text-3xl font-bold text-gray-900 mb-1">{scanResult.name}</p>
-              <p className={`text-lg font-bold ${
+              <p className="text-3xl font-bold text-gray-900 mb-1">{scanResult.person.name}</p>
+              <p className="font-mono text-lg text-gray-700">{numberOf(scanResult.person)}</p>
+              {displayLines(scanResult.person, displayFields).map(l => (
+                <p key={l.label} className="text-lg text-gray-900 break-words"><span className="sr-only">{l.label}：</span>{l.value}</p>
+              ))}
+              <p className={`mt-2 text-lg font-bold ${
                 scanResult.success ? 'text-green-600' : scanResult.duplicate ? 'text-amber-600' : 'text-red-600'
               }`}>
                 {scanResult.success
@@ -459,9 +467,11 @@ export default function CheckinMain() {
                     >
                       <div>
                         <p className="font-medium text-gray-900">{r.name}</p>
-                        <p className="text-xs text-gray-400">{r.phone || '無電話'}</p>
+                        <p className="text-xs text-gray-500">
+                          {displayLines(r, displayFields).map(l => l.value).join('・') || r.phone || ''}
+                        </p>
                       </div>
-                      <span className="font-mono text-xs text-gray-400 bg-gray-100 px-2 py-1 rounded">{r.serial_no}</span>
+                      <span className="font-mono text-xs text-gray-400 bg-gray-100 px-2 py-1 rounded">{numberOf(r)}</span>
                     </button>
                   ))}
                 </div>
@@ -476,16 +486,17 @@ export default function CheckinMain() {
               <div className="relative flex justify-center"><span className="bg-gray-50 px-3 text-xs text-gray-400">或輸入編號</span></div>
             </div>
 
-            <p className="text-center text-sm text-gray-500 mb-3">輸入報名編號進行報到</p>
+            <p className="text-center text-sm text-gray-500 mb-3">輸入報到編號進行報到</p>
             <form onSubmit={handleManualCheckin} className="space-y-3">
               <input
                 ref={manualInputRef}
                 className="input text-center text-2xl font-mono tracking-widest py-4"
-                placeholder="0001"
+                placeholder="例：A001"
                 value={manualSerial}
                 onChange={e => setManualSerial(e.target.value)}
                 autoFocus
-                inputMode="numeric"
+                autoCapitalize="characters"
+                autoComplete="off"
               />
               <button
                 type="submit"
@@ -519,7 +530,7 @@ export default function CheckinMain() {
                         handleManualCheckin(fakeEvent)
                       }
                     } else {
-                      setManualSerial(prev => (prev + key).slice(0, 6))
+                      setManualSerial(prev => (prev + key).slice(0, 20))
                     }
                   }}
                 >
