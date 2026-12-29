@@ -23,6 +23,17 @@ export function PwaSessionProvider({ children }) {
     setLoading(false)
   }, [])
 
+  // 切換場次：沿用目前的操作人員與裝置；密碼相同則直接切換
+  async function switchSession(sessionId, password) {
+    const pw = password ?? session?.password ?? ''
+    const prev = session
+    const info = await loginWithPassword(sessionId, pw)
+    const next = { ...info, operatorName: prev?.operatorName || '', deviceId: prev?.deviceId || info.deviceId }
+    sessionStorage.setItem(SESSION_KEY, JSON.stringify(next))
+    setSession(next)
+    return next
+  }
+
   async function loginWithPassword(sessionId, password) {
     // 取得場次資訊
     const { data, error } = await supabase
@@ -45,6 +56,7 @@ export function PwaSessionProvider({ children }) {
       eventDate: data.events?.date,
       displayFields: data.display_fields || [],
       operatorName: '',
+      password,
       deviceId: `device_${Date.now()}`,
     }
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(sessionInfo))
@@ -65,7 +77,7 @@ export function PwaSessionProvider({ children }) {
   }
 
   return (
-    <PwaSessionContext.Provider value={{ session, loading, loginWithPassword, setOperatorName, logout }}>
+    <PwaSessionContext.Provider value={{ session, loading, loginWithPassword, switchSession, setOperatorName, logout }}>
       {children}
     </PwaSessionContext.Provider>
   )

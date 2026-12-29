@@ -1,12 +1,14 @@
 import { Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { PwaSessionProvider, usePwaSession } from '../../hooks/usePwaSession'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
+import SessionSwitcher from './SessionSwitcher'
 import { QrCode, BarChart2, Crown } from 'lucide-react'
 
 function PwaContent() {
   const { session, loading, logout } = usePwaSession()
   const navigate = useNavigate()
   const location = useLocation()
+  const [switching, setSwitching] = useState(false)
 
   useEffect(() => {
     if (!loading && !session) {
@@ -34,10 +36,10 @@ function PwaContent() {
     <div className="min-h-screen bg-gray-50 flex flex-col max-w-lg mx-auto">
       {/* 頂部資訊列 */}
       <div className="bg-primary-600 text-white px-4 py-3 flex items-center justify-between">
-        <div>
+        <button className="text-left" onClick={() => setSwitching(true)}>
           <p className="font-semibold text-sm leading-tight">{session.eventName}</p>
-          <p className="text-primary-200 text-xs">{session.sessionName}</p>
-        </div>
+          <p className="text-primary-200 text-xs">{session.sessionName}　切換 ▾</p>
+        </button>
         <button
           onClick={() => { if (confirm('確定登出？')) logout() }}
           className="text-xs bg-white/20 hover:bg-white/30 px-3 py-1.5 rounded-lg transition-colors"
@@ -47,9 +49,10 @@ function PwaContent() {
       </div>
 
       {/* 頁面內容 */}
-      <div className="flex-1 overflow-y-auto pb-16">
+      <div className="flex-1 overflow-y-auto pb-16" key={session.sessionId}>
         <Outlet />
       </div>
+      {switching && <SessionSwitcher onClose={() => setSwitching(false)} />}
 
       {/* 底部導覽列 */}
       <div className="fixed bottom-0 left-0 right-0 max-w-lg mx-auto bg-white border-t border-gray-200 flex z-30">
