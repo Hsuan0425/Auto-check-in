@@ -39,11 +39,14 @@ export default function QrScanner({ onScan, disabled = false, continuous = false
         },
         async (decodedText) => {
           const now = Date.now()
-          if (decodedText === lastScannedRef.current && now - lastTimeRef.current < 2000) return
+          // 同一張 QR Code 一直停在鏡頭前只算一次，要移開 2 秒以上才會再讀
+          const sameCode = decodedText === lastScannedRef.current && now - lastTimeRef.current < 2000
+          if (sameCode) { lastTimeRef.current = now; return }
+          // 回傳 false = 正在顯示上一位的結果，這次不算，關閉後可立即掃到
+          if (disabled || onScan(decodedText) === false) return
           lastScannedRef.current = decodedText
           lastTimeRef.current = now
           if (!continuous) await stopScanner()
-          if (!disabled) onScan(decodedText)
         },
         () => {}
       )

@@ -100,7 +100,7 @@ function LoginForm() {
         </div>
 
         <p className="text-center text-white/50 text-xs mt-6">
-          此頁面僅供報到工作人員使用
+          此頁面僅供報到工作人員使用<br />版本 {__APP_VERSION__}
         </p>
       </div>
     </div>

@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useOutletContext } from 'react-router-dom'
 import {
   QrCode, Search, Edit3, Wifi, WifiOff, BarChart2, CheckCircle,
-  XCircle, AlertCircle, Crown, RefreshCw, Home, Zap
+  XCircle, AlertCircle, Crown, RefreshCw, Home, Zap, X
 } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { verifyQRToken } from '../../lib/qrcode'
@@ -37,6 +37,10 @@ export default function CheckinMain() {
   const [nameSearching, setNameSearching] = useState(false)
   const manualInputRef = useRef()
   const resultTimerRef = useRef()
+  // 鏡頭的回呼函式只會拿到啟動當下的 state，所以鎖定與模式要用 ref
+  const lockRef = useRef(false)
+  const modeRef = useRef(mode)
+  modeRef.current = mode
 
   useEffect(() => {
     const onOnline = () => { setIsOnline(true); syncPending() }
@@ -92,19 +96,37 @@ export default function CheckinMain() {
     } catch {}
   }
 
-  function showResult(result) {
-    setScanResult(result)
-    if (resultTimerRef.current) clearTimeout(resultTimerRef.current)
-    resultTimerRef.current = setTimeout(() => {
-      setScanResult(null)
-      setProcessing(false)
-    }, 2000)
+  function lock() {
+    if (lockRef.current) return false
+    lockRef.current = true
+    setProcessing(true)
+    return true
   }
 
-  async function performCheckin(person) {
-    if (processing) return
-    setProcessing(true)
+  function unlock() {
+    lockRef.current = false
+    setProcessing(false)
+  }
 
+  // 快速報到：2 秒後自動消失，期間可直接掃下一位。其他模式：停留到按下 X
+  function showResult(result) {
+    const auto = modeRef.current === MODE_FAST
+    clearTimeout(resultTimerRef.current)
+    setScanResult({ ...result, auto })
+    if (auto) {
+      unlock()
+      resultTimerRef.current = setTimeout(() => setScanResult(null), 2000)
+    }
+  }
+
+  function closeResult() {
+    clearTimeout(resultTimerRef.current)
+    setScanResult(null)
+    unlock()
+  }
+
+  // 呼叫前必須先 lock()
+  async function performCheckin(person) {
     try {
       const checkinData = {
         session_id: session.sessionId,
@@ -137,15 +159,23 @@ export default function CheckinMain() {
       fetchLiveStats()
     } catch (err) {
       toast.error('報到失敗：' + (err.message || '請重試'))
-      setProcessing(false)
+      unlock()
     }
   }
 
-  async function handleQRScan(rawToken) {
-    if (processing) return
+  function handleQRScan(rawToken) {
+    if (!lock()) return false
+    checkinByToken(rawToken).catch(err => {
+      toast.error('報到失敗：' + (err.message || '請重試'))
+      unlock()
+    })
+  }
+
+  async function checkinByToken(rawToken) {
     const registrantId = await verifyQRToken(rawToken)
     if (!registrantId) {
       toast.error('無效的 QR Code')
+      unlock()
       return
     }
     let registrant = null
@@ -165,10 +195,12 @@ export default function CheckinMain() {
       registrant = cached?.session_id === session.sessionId ? cached : null
       if (!registrant) {
         toast.error('離線名單中找不到此人，可能不屬於本場次')
+        unlock()
         return
       }
     } else if (!registrant) {
       toast.error('找不到此報名者')
+      unlock()
       return
     } else if (!isInRoster(registrant, session)) {
       await showWrongRoster(registrant)
@@ -185,7 +217,6 @@ export default function CheckinMain() {
       const { data } = await supabase.from('sessions').select('name').eq('id', registrant.session_id).maybeSingle()
       if (data?.name) message = `屬於「${data.name}」，不是本場次`
     }
-    setProcessing(true)
     showResult({ success: false, person: registrant, message })
   }
 
@@ -207,6 +238,7 @@ export default function CheckinMain() {
   }
 
   async function handleNameCheckin(registrant) {
+    if (!lock()) return
     setNameSearch('')
     setNameResults([])
     await performCheckin(registrant)
@@ -215,8 +247,7 @@ export default function CheckinMain() {
   async function handleManualCheckin(e) {
     e.preventDefault()
     const serial = manualSerial.trim()
-    if (!serial) return
-    setProcessing(true)
+    if (!serial || !lock()) return
     try {
       let found = []
       let offline = !navigator.onLine
@@ -235,20 +266,20 @@ export default function CheckinMain() {
       }
       if (found.length > 1) {
         toast.error(`編號 ${serial} 有 ${found.length} 位，請改用姓名搜尋`)
-        setProcessing(false)
+        unlock()
         return
       }
       const registrant = found[0]
       if (!registrant) {
         toast.error(`找不到編號 ${serial} 的報名者`)
-        setProcessing(false)
+        unlock()
         return
       }
       setManualSerial('')
       await performCheckin(registrant)
     } catch (err) {
       toast.error('查詢失敗：' + err.message)
-      setProcessing(false)
+      unlock()
     }
   }
 
@@ -349,11 +380,17 @@ export default function CheckinMain() {
 
       <div className="flex-1 p-4 relative">
         {scanResult && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/40 rounded-xl"
-            onClick={() => { setScanResult(null); setProcessing(false); if (resultTimerRef.current) clearTimeout(resultTimerRef.current) }}>
-            <div className={`rounded-2xl px-8 py-8 text-center shadow-2xl mx-6 w-full max-w-xs ${
+          <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/40"
+            onClick={scanResult.auto ? closeResult : undefined}>
+            <div role="dialog" aria-label="報到結果" className={`relative rounded-lg px-8 py-10 text-center shadow-xl mx-6 w-full max-w-xs ${
               scanResult.success ? 'bg-green-50' : scanResult.duplicate ? 'bg-amber-50' : 'bg-red-50'
             }`}>
+              {!scanResult.auto && (
+                <button autoFocus aria-label="關閉" onClick={closeResult}
+                  className="absolute top-2 right-2 w-12 h-12 flex items-center justify-center rounded-lg text-gray-700 active:bg-black/10">
+                  <X size={28} />
+                </button>
+              )}
               {scanResult.success
                 ? <CheckCircle size={64} className="mx-auto mb-3 text-green-500"/>
                 : scanResult.duplicate
@@ -371,7 +408,6 @@ export default function CheckinMain() {
                   ? `報到成功${scanResult.offline ? '（離線）' : ''}`
                   : scanResult.duplicate ? '已重複報到' : scanResult.message || '報到失敗'}
               </p>
-              <p className="text-xs text-gray-400 mt-3">點任意處繼續掃描</p>
             </div>
           </div>
         )}
@@ -416,13 +452,14 @@ export default function CheckinMain() {
             <button onClick={() => navigate('/app/checkin/stats')} className="btn-secondary w-full py-4 text-base">
               <BarChart2 size={18} /> 查看報到統計
             </button>
+            <p className="text-center text-xs text-gray-400">版本 {__APP_VERSION__}</p>
           </div>
         )}
 
         {mode === MODE_QR && (
           <div>
             <p className="text-center text-sm text-gray-500 mb-4">請將 QR Code 對準鏡頭框</p>
-            <QrScanner onScan={handleQRScan} disabled={processing} continuous={true} />
+            <QrScanner onScan={handleQRScan} continuous={true} />
             <ProgressStrip />
           </div>
         )}
@@ -430,9 +467,9 @@ export default function CheckinMain() {
         {mode === MODE_FAST && (
           <div>
             <div className="bg-blue-50 rounded-xl p-3 mb-4 text-sm text-blue-700">
-              快速報到：掃描後直接顯示結果，不切換頁面，適合大量報到。
+              快速報到：結果 2 秒後自動消失，可直接掃下一位。
             </div>
-            <QrScanner onScan={handleQRScan} disabled={processing} continuous={true} />
+            <QrScanner onScan={handleQRScan} continuous={true} />
             <ProgressStrip />
           </div>
         )}

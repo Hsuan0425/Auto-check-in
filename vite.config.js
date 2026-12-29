@@ -2,7 +2,13 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 
+// 建置時間當作版本號，現場可用來確認每支手機是不是同一版
+const buildVersion = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Taipei', dateStyle: 'short', timeStyle: 'short',
+}).format(new Date())
+
 export default defineConfig({
+  define: { __APP_VERSION__: JSON.stringify(buildVersion) },
   plugins: [
     react(),
     VitePWA({

@@ -92,7 +92,7 @@ export default function AdminSidebar({ open, onClose }) {
 
       {/* 底部版本 */}
       <div className="px-4 py-3 border-t border-gray-100">
-        <p className="text-xs text-gray-400 text-center">v1.0.0</p>
+        <p className="text-xs text-gray-400 text-center">版本 {__APP_VERSION__}</p>
       </div>
     </aside>
   )
