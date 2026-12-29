@@ -21,7 +21,7 @@ const MODE_MANUAL = 'manual'
 export default function CheckinMain() {
   const { session } = usePwaSession()
   const navigate = useNavigate()
-  const { openSwitcher } = useOutletContext()
+  const { canSwitch, openSwitcher } = useOutletContext()
   const [mode, setMode] = useState(MODE_HOME)
   const [manualSerial, setManualSerial] = useState('')
   const [isOnline, setIsOnline] = useState(navigator.onLine)
@@ -376,12 +376,12 @@ export default function CheckinMain() {
                 <h2 className="text-2xl font-bold text-gray-900 truncate">{session.sessionName}</h2>
                 <p className="text-sm text-gray-500 truncate">報到人員：{session.operatorName || '工作人員'}</p>
               </div>
-              <button
+              {canSwitch && <button
                 onClick={openSwitcher}
                 className="shrink-0 rounded-lg border border-primary-600 px-4 py-3 text-base font-bold text-primary-700 active:bg-primary-50"
               >
                 切換場次
-              </button>
+              </button>}
             </div>
 
             <ProgressStrip />

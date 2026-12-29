@@ -1,6 +1,7 @@
 import { Outlet, useNavigate, useLocation } from 'react-router-dom'
 import { PwaSessionProvider, usePwaSession } from '../../hooks/usePwaSession'
 import { useEffect, useState } from 'react'
+import { supabase } from '../../lib/supabase'
 import SessionSwitcher from './SessionSwitcher'
 import { QrCode, BarChart2, Crown } from 'lucide-react'
 
@@ -9,6 +10,17 @@ function PwaContent() {
   const navigate = useNavigate()
   const location = useLocation()
   const [switching, setSwitching] = useState(false)
+  const [canSwitch, setCanSwitch] = useState(false)
+
+  // 同活動有其他開放中的場次才顯示切換；換頁時重查，後台中途新增場次也會出現
+  useEffect(() => {
+    if (!session) return
+    let stale = false
+    supabase.from('sessions').select('id', { count: 'exact', head: true })
+      .eq('event_id', session.eventId).eq('is_active', true).neq('id', session.sessionId)
+      .then(({ count, error }) => { if (!stale && !error) setCanSwitch(count > 0) })
+    return () => { stale = true }
+  }, [session?.eventId, session?.sessionId, location.pathname])
 
   useEffect(() => {
     if (!loading && !session) {
@@ -36,9 +48,9 @@ function PwaContent() {
     <div className="min-h-screen bg-gray-50 flex flex-col max-w-lg mx-auto">
       {/* 頂部資訊列 */}
       <div className="bg-primary-600 text-white px-4 py-3 flex items-center justify-between">
-        <button className="text-left" onClick={() => setSwitching(true)}>
+        <button className="text-left" disabled={!canSwitch} onClick={() => setSwitching(true)}>
           <p className="font-semibold text-sm leading-tight">{session.eventName}</p>
-          <p className="text-primary-200 text-xs">{session.sessionName}　切換 ▾</p>
+          <p className="text-primary-200 text-xs">{session.sessionName}{canSwitch && '　切換 ▾'}</p>
         </button>
         <button
           onClick={() => { if (confirm('確定登出？')) logout() }}
@@ -50,7 +62,7 @@ function PwaContent() {
 
       {/* 頁面內容 */}
       <div className="flex-1 overflow-y-auto pb-16" key={session.sessionId}>
-        <Outlet context={{ openSwitcher: () => setSwitching(true) }} />
+        <Outlet context={{ canSwitch, openSwitcher: () => setSwitching(true) }} />
       </div>
       {switching && <SessionSwitcher onClose={() => setSwitching(false)} />}
 
