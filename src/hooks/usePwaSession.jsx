@@ -17,7 +17,10 @@ export function PwaSessionProvider({ children }) {
     const saved = sessionStorage.getItem(SESSION_KEY)
     if (saved) {
       try {
-        setSession(JSON.parse(saved))
+        const info = JSON.parse(saved)
+        // 沒有操作人員姓名的舊登入一律重新登入，確保每筆報到都查得到是誰操作
+        if (info.operatorName?.trim()) setSession(info)
+        else sessionStorage.removeItem(SESSION_KEY)
       } catch {}
     }
     setLoading(false)
@@ -27,14 +30,11 @@ export function PwaSessionProvider({ children }) {
   async function switchSession(sessionId, password) {
     const pw = password ?? session?.password ?? ''
     const prev = session
-    const info = await loginWithPassword(sessionId, pw)
-    const next = { ...info, operatorName: prev?.operatorName || '', deviceId: prev?.deviceId || info.deviceId }
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(next))
-    setSession(next)
-    return next
+    return loginWithPassword(sessionId, pw, prev?.operatorName, prev?.deviceId)
   }
 
-  async function loginWithPassword(sessionId, password) {
+  async function loginWithPassword(sessionId, password, operatorName, deviceId) {
+    if (!operatorName?.trim()) throw new Error('請輸入操作人員姓名')
     // 取得場次資訊
     const { data, error } = await supabase
       .from('sessions')
@@ -55,20 +55,13 @@ export function PwaSessionProvider({ children }) {
       eventName: data.events?.name,
       eventDate: data.events?.date,
       displayFields: data.display_fields || [],
-      operatorName: '',
+      operatorName: operatorName.trim(),
       password,
-      deviceId: `device_${Date.now()}`,
+      deviceId: deviceId || `device_${Date.now()}`,
     }
     sessionStorage.setItem(SESSION_KEY, JSON.stringify(sessionInfo))
     setSession(sessionInfo)
     return sessionInfo
-  }
-
-  function setOperatorName(name) {
-    if (!session) return
-    const updated = { ...session, operatorName: name }
-    sessionStorage.setItem(SESSION_KEY, JSON.stringify(updated))
-    setSession(updated)
   }
 
   function logout() {
@@ -77,7 +70,7 @@ export function PwaSessionProvider({ children }) {
   }
 
   return (
-    <PwaSessionContext.Provider value={{ session, loading, loginWithPassword, switchSession, setOperatorName, logout }}>
+    <PwaSessionContext.Provider value={{ session, loading, loginWithPassword, switchSession, logout }}>
       {children}
     </PwaSessionContext.Provider>
   )
