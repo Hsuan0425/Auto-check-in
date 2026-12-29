@@ -8,6 +8,7 @@ import {
 import { supabase } from '../../lib/supabase'
 import { generateQRToken, generateQRCodeDataURL } from '../../lib/qrcode'
 import { parseRegistrantsFromExcel, exportRegistrantsToExcel, downloadImportTemplate } from '../../lib/excel'
+import { matchImport, nextSerial } from '../../lib/importMatch'
 import { SHARED, onlyRoster } from '../../lib/roster'
 import toast from 'react-hot-toast'
 import JSZip from 'jszip'
@@ -94,11 +95,10 @@ function AddRegistrantModal({ eventId, rosterId, rosterName, eventFields, onClos
     setLoading(true)
     try {
       // 取這份名單的最大編號 +1（用人數計算的話，刪除過人就會撞號）
-      const { data: last, error: lastError } = await onlyRoster(
-        supabase.from('registrants').select('serial_no').eq('event_id', eventId), rosterId
-      ).order('serial_no', { ascending: false }).limit(1)
-      if (lastError) throw lastError
-      const serial_no = String((parseInt(last?.[0]?.serial_no, 10) || 0) + 1).padStart(4, '0')
+      const { data: used, error: usedError } = await onlyRoster(
+        supabase.from('registrants').select('serial_no').eq('event_id', eventId), rosterId)
+      if (usedError) throw usedError
+      const serial_no = nextSerial(used.map(r => r.serial_no))
       const tempId = crypto.randomUUID()
       const qr_token = await generateQRToken(tempId)
       const { data, error } = await supabase.from('registrants').insert([{
@@ -303,11 +303,28 @@ export default function Registrants() {
         return
       }
       const { data: existing, error: existingError } = await onlyRoster(
-        supabase.from('registrants').select('id, serial_no, qr_token').eq('event_id', eventId), rosterId)
+        supabase.from('registrants').select('id, serial_no, name, phone, email').eq('event_id', eventId), rosterId)
       if (existingError) throw existingError
-      if (existing.length > 0 && !confirm(
-        `「${rosterName}」已有 ${existing.length} 人，這次匯入 ${rows.length} 列。\n\n系統會依 Excel 的列順序覆蓋：第 1 列蓋掉 0001 號，以此類推。如果 QR Code 已寄出，順序不同會讓 QR Code 對到別人。\n\n確定匯入？`
-      )) return
+      // 「序號」只是列數，重新排序就會變，不能拿來認人
+      const serialCol = ['報名編號', 'serial_no', '編號'].find(k => allKeys.includes(k))
+      const cell = (row, field) => String(row[colMap[field]] ?? '').trim()
+      const people = rows.map(row => ({
+        name: cell(row, 'name'), phone: cell(row, 'phone'), email: cell(row, 'email'),
+        serial_no: serialCol ? row[serialCol] : '', source: row,
+      })).filter(p => p.name)
+      const { items, missing, sameNameNew } = matchImport(people, existing)
+      if (existing.length > 0) {
+        const names = list => list.slice(0, 5).map(p => p.name).join('、') + (list.length > 5 ? '…' : '')
+        const matchedCount = items.filter(i => i.match).length
+        const lines = [
+          `匯入到「${rosterName}」：`,
+          `・更新 ${matchedCount} 人（編號和 QR Code 不變）`,
+          `・新增 ${items.length - matchedCount} 人`,
+        ]
+        if (missing.length > 0) lines.push(`・${missing.length} 人不在這次 Excel 裡，會保留在名單：${names(missing)}`)
+        if (sameNameNew.length > 0) lines.push(`\n請留意：有 ${sameNameNew.length} 人與現有名單同名，但無法確定是同一人，會新增為另一人：${names(sameNameNew)}`)
+        if (!confirm(lines.join('\n') + '\n\n確定匯入？')) return
+      }
       // 非標準欄位（且不在 STANDARD_COLS 中）建立為自訂欄位
       const customColNames = allKeys.filter(k => !(k in STANDARD_COLS))
       let currentFields = [...eventFields]
@@ -319,29 +336,24 @@ export default function Registrants() {
           if (newField) currentFields.push(newField)
         }
       }
-      const existingMap = {}
-      ;(existing || []).forEach(r => { existingMap[r.serial_no] = r })
       let updated = 0, inserted = 0, failed = 0
-      const toastId = toast.loading('覆蓋匯入中（0/' + rows.length + '）...')
+      const toastId = toast.loading('匯入中（0/' + items.length + '）...')
       const fieldValuesBatch = []
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i]
-        const name = String(row[colMap['name']] || '').trim()
-        if (!name) continue
-        const serial_no = String(i + 1).padStart(4, '0')
-        const phone = String(row[colMap['phone']] || '').trim()
-        const email = String(row[colMap['email']] || '').trim()
-        const notes = String(row[colMap['notes']] || '').trim()
+      for (let i = 0; i < items.length; i++) {
+        const { row: person, match, serial_no } = items[i]
+        const row = person.source
+        // Excel 沒有的欄位不要動，避免清空原本的手機或 Email
+        const values = { name: person.name }
+        for (const f of ['phone', 'email', 'notes']) if (colMap[f]) values[f] = cell(row, f)
         let registrantId
-        if (existingMap[serial_no]) {
-          const { error } = await supabase.from('registrants').update({ name, phone, email, notes }).eq('id', existingMap[serial_no].id)
-          if (!error) { registrantId = existingMap[serial_no].id; updated++ }
+        if (match) {
+          const { error } = await supabase.from('registrants').update(values).eq('id', match.id)
+          if (!error) { registrantId = match.id; updated++ }
           else { failed++; console.error('update error row', i, error) }
         } else {
-          const tempId = crypto.randomUUID()
-          const qr_token = await generateQRToken(tempId)
+          const qr_token = await generateQRToken(crypto.randomUUID())
           const { data: newR, error } = await supabase.from('registrants').insert([{
-            event_id: eventId, session_id: rosterId === SHARED ? null : rosterId, serial_no, qr_token, name, phone, email, notes,
+            event_id: eventId, session_id: rosterId === SHARED ? null : rosterId, serial_no, qr_token, ...values,
           }]).select('id').single()
           if (!error && newR) { registrantId = newR.id; inserted++ }
           else { failed++; console.error('insert error row', i, error) }
@@ -352,7 +364,7 @@ export default function Registrants() {
             if (val) fieldValuesBatch.push({ registrant_id: registrantId, field_id: field.id, value: val })
           }
         }
-        if ((i + 1) % 20 === 0) toast.loading('覆蓋匯入中（' + (i + 1) + '/' + rows.length + '）...', { id: toastId })
+        if ((i + 1) % 20 === 0) toast.loading('匯入中（' + (i + 1) + '/' + items.length + '）...', { id: toastId })
       }
       // 批次寫入自訂欄位值（每次最多100筆）
       for (let c = 0; c < fieldValuesBatch.length; c += 100) {
@@ -459,7 +471,7 @@ export default function Registrants() {
       <div className="flex flex-wrap gap-2">
         <button className="btn-primary" disabled={!rosterId} onClick={() => setShowAdd(true)}><Plus size={15} /> 手動新增</button>
         <button className="btn-secondary" onClick={() => fileInputRef.current?.click()} disabled={importing || !rosterId || loading}>
-          <Upload size={15} /> {importing ? '匯入中...' : 'Excel 匯入（覆蓋）'}
+          <Upload size={15} /> {importing ? '匯入中...' : 'Excel 匯入'}
         </button>
         <input ref={fileInputRef} type="file" accept=".xlsx,.xls" className="hidden" onChange={handleImport} />
         <button className="btn-secondary" onClick={downloadImportTemplate}><FileDown size={15} /> 下載範本</button>
@@ -478,7 +490,7 @@ export default function Registrants() {
       </div>
 
       <div className="bg-blue-50 border border-blue-100 rounded-lg px-4 py-2.5 text-xs text-blue-700">
-        <strong>Excel 匯入為覆蓋模式</strong>：依 Excel 列順序更新資料，QR Code 不會變動；序號不存在則自動新增。
+        重新匯入時會用姓名加手機、Email 或報名編號找出同一個人並更新，Excel 順序改變也不影響 QR Code。找不到的人會新增，不會刪除任何人。
       </div>
 
       <div className="flex gap-2">

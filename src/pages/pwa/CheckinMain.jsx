@@ -8,6 +8,7 @@ import { supabase } from '../../lib/supabase'
 import { verifyQRToken } from '../../lib/qrcode'
 import { addPendingCheckin, getCachedRegistrantByToken, getCachedRegistrantBySerial, getPendingCount, cacheRegistrants } from '../../lib/indexeddb'
 import { usePwaSession } from '../../hooks/usePwaSession'
+import { saveCheckin } from '../../lib/checkin'
 import { rosterFilter, isInRoster } from '../../lib/roster'
 import toast from 'react-hot-toast'
 import QrScanner from './QrScanner'
@@ -113,12 +114,12 @@ export default function CheckinMain() {
       // 直接讀 navigator.onLine：鏡頭開著時斷網，isOnline 會是舊值
       let offline = !navigator.onLine
       if (!offline) {
-        const { error } = await supabase.from('checkins').insert([checkinData])
-        if (error) {
-          if (error.code === '23505') {
+        try {
+          if (await saveCheckin(supabase, checkinData) === 'duplicate') {
             showResult({ success: false, duplicate: true, name })
             return
           }
+        } catch (error) {
           if (error.code) throw error
           offline = true // 沒有錯誤代碼 = 連不上伺服器，先存在手機
         }
@@ -253,18 +254,16 @@ export default function CheckinMain() {
     let synced = 0
     for (const item of pending) {
       try {
-        const { error } = await supabase.from('checkins').insert([{
+        await saveCheckin(supabase, {
           session_id: item.session_id,
           registrant_id: item.registrant_id,
           checked_at: item.checked_at,
           operator_name: item.operator_name,
           device_id: item.device_id,
           is_cancelled: item.is_cancelled,
-        }])
-        if (!error || error.code === '23505') {
-          await markCheckinSynced(item.localId)
-          synced++
-        }
+        }, { fromOffline: true })
+        await markCheckinSynced(item.localId)
+        synced++
       } catch {}
     }
     if (synced > 0) {
