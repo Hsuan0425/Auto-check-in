@@ -460,21 +460,13 @@ export default function CheckinMain() {
           </div>
         )}
 
-        {mode === MODE_QR && (
-          <div>
-            <p className="text-center text-sm text-gray-500 mb-4">請將 QR Code 對準鏡頭框</p>
+        {(mode === MODE_QR || mode === MODE_FAST) && (
+          <div key={mode}>
             <QrScanner onScan={handleQRScan} continuous={true} />
-            <ProgressStrip />
-          </div>
-        )}
-
-        {mode === MODE_FAST && (
-          <div>
-            <div className="bg-blue-50 rounded-xl p-3 mb-4 text-sm text-blue-700">
-              快速報到：結果 2 秒後自動消失，可直接掃下一位。
-            </div>
-            <QrScanner onScan={handleQRScan} continuous={true} />
-            <ProgressStrip />
+            <p className="mt-2 flex justify-between text-base text-gray-600">
+              <span>已報到 <strong className="text-gray-900">{liveStats.checkins}</strong> / {liveStats.total}</span>
+              <span>未到 {notYet} 人</span>
+            </p>
           </div>
         )}
 

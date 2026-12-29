@@ -1,8 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Camera, CameraOff } from 'lucide-react'
 import { Html5Qrcode } from 'html5-qrcode'
 
+// 掃描區下方要留給進度列與底部選單的高度
+const BELOW = 116
+
 export default function QrScanner({ onScan, disabled = false, continuous = false, onReady }) {
+  const frameRef = useRef()
+  const heightRef = useRef(320)
+  const [height, setHeight] = useState(320)
   const containerRef = useRef()
   const scannerRef = useRef(null)
   const lastScannedRef = useRef('')
@@ -10,6 +16,20 @@ export default function QrScanner({ onScan, disabled = false, continuous = false
   const [started, setStarted] = useState(false)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+
+  // 高度 = 畫面剩餘空間，打開就能看到完整掃描框，不用捲動
+  useLayoutEffect(() => {
+    function fit() {
+      if (!frameRef.current) return
+      const top = frameRef.current.getBoundingClientRect().top + window.scrollY
+      heightRef.current = Math.round(Math.min(Math.max(window.innerHeight - top - BELOW, 220), 520))
+      setHeight(heightRef.current)
+    }
+    window.scrollTo(0, 0)
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [])
 
   useEffect(() => {
     startScanner()
@@ -31,11 +51,12 @@ export default function QrScanner({ onScan, disabled = false, continuous = false
         {
           fps: 10,
           qrbox: (viewfinderWidth, viewfinderHeight) => {
-            const minEdge = Math.min(viewfinderWidth, viewfinderHeight)
-            const boxSize = Math.floor(Math.min(Math.max(minEdge * 0.72, 220), 280))
+            // 鏡頭影像比掃描區高時，上下會等量裁掉，框必須小於看得到的高度
+            const minEdge = Math.min(viewfinderWidth, viewfinderHeight, heightRef.current)
+            const boxSize = Math.floor(Math.min(minEdge * 0.78, 300))
             return { width: boxSize, height: boxSize }
           },
-          aspectRatio: 0.78,
+          aspectRatio: (frameRef.current?.clientWidth || 360) / heightRef.current,
         },
         async (decodedText) => {
           const now = Date.now()
@@ -84,34 +105,21 @@ export default function QrScanner({ onScan, disabled = false, continuous = false
     }
   }, [disabled])
 
-  if (error) {
-    return (
-      <div className="flex flex-col items-center justify-center bg-gray-100 rounded-2xl p-8 text-center min-h-48">
-        <CameraOff size={40} className="text-gray-400 mb-3"/>
-        <p className="text-sm text-gray-600">{error}</p>
-        <button className="btn-primary mt-4" onClick={startScanner}>重試</button>
-      </div>
-    )
-  }
-
   return (
-    <div className="relative">
+    <div ref={frameRef} style={{ height }}
+      className="relative flex items-center justify-center overflow-hidden rounded-lg bg-gray-900">
+      <div ref={containerRef} className="w-full shrink-0" />
       {loading && (
-        <div className="absolute inset-0 flex items-center justify-center bg-gray-100 rounded-2xl z-10 min-h-48">
-          <div className="flex flex-col items-center gap-3">
-            <div className="w-8 h-8 border-4 border-primary-600 border-t-transparent rounded-full animate-spin"/>
-            <p className="text-sm text-gray-500">啟動鏡頭中...</p>
-          </div>
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-gray-100">
+          <div className="w-8 h-8 border-4 border-primary-600 border-t-transparent rounded-full animate-spin"/>
+          <p className="text-sm text-gray-500">啟動鏡頭中...</p>
         </div>
       )}
-      <div
-        ref={containerRef}
-        className="scanner-reader rounded-2xl overflow-hidden bg-gray-900"
-      />
-      {!started && !loading && !error && (
-        <div className="flex flex-col items-center justify-center bg-gray-100 rounded-2xl p-8 text-center min-h-48">
-          <Camera size={40} className="text-gray-400 mb-3"/>
-          <button className="btn-primary" onClick={startScanner}>啟動掃描</button>
+      {!loading && !started && (
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-gray-100 p-6 text-center">
+          {error ? <CameraOff size={40} className="text-gray-400"/> : <Camera size={40} className="text-gray-400"/>}
+          {error && <p className="text-sm text-gray-600">{error}</p>}
+          <button className="btn-primary" onClick={startScanner}>{error ? '重試' : '啟動掃描'}</button>
         </div>
       )}
     </div>
